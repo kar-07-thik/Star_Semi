@@ -258,6 +258,10 @@ const getMySubmissions = async (req, res, next) => {
 
 const getEarnedPoints = async (req, res, next) => {
   try {
+    const student = await User.findById(req.user.id).select('totalPoints pointsLedger');
+    if (student && Number.isFinite(Number(student.totalPoints)) && Number(student.totalPoints) > 0) {
+      return sendSuccess(res, 200, 'Points fetched successfully', { totalPoints: Number(student.totalPoints) || 0 });
+    }
     const result = await Submission.aggregate([
       { $match: { studentId: req.user.id, status: 'Approved' } },
       { $group: { _id: null, totalPoints: { $sum: '$pointsAwarded' } } }
@@ -446,67 +450,107 @@ const calculateStreak = async (studentId) => {
 
 const getLeaderboard = async (req, res, next) => {
   try {
-    const me = await User.findById(req.user.id);
+    const me = await User.findById(req.user.id).select('name regNo registerNumber departmentId department schoolId semesterBatch batch status role').lean();
     if (!me) return sendError(res, 404, 'Student profile not found');
 
-    const batchValue = me.semesterBatch || me.batch || '';
-    const yearValue = me.year || '';
-    const requestedScope = String(req.query.scope || 'batch').toLowerCase();
-
     const scopeFilter = { role: 'student', status: 'Active' };
-    let scopeLabel = 'all';
-    if (requestedScope === 'department' && me.departmentId) {
-      scopeFilter.departmentId = me.departmentId;
-      scopeLabel = 'department';
-    } else if (requestedScope === 'year' && yearValue) {
-      scopeFilter.$or = [{ year: yearValue }, { semesterBatch: yearValue }, { batch: yearValue }];
-      scopeLabel = 'year';
-    } else if (requestedScope === 'all') {
-      scopeLabel = 'all';
-    } else if (batchValue) {
-      scopeFilter.$or = [{ semesterBatch: batchValue }, { batch: batchValue }];
-      scopeLabel = 'batch';
-    } else if (me.departmentId) {
-      scopeFilter.departmentId = me.departmentId;
-      scopeLabel = 'department';
+    if (me.semesterBatch) scopeFilter.semesterBatch = me.semesterBatch;
+    else if (me.batch) scopeFilter.batch = me.batch;
+    else if (me.departmentId) scopeFilter.departmentId = me.departmentId;
+
+    const students = await User.find(scopeFilter)
+      .select('_id name regNo registerNumber departmentId department schoolId school semesterBatch batch section status totalPoints approvedSubmissions')
+      .sort({ name: 1 })
+      .lean();
+
+    if (!students.length) {
+      return sendSuccess(res, 200, 'Leaderboard fetched', {
+        currentStudent: null,
+        topThree: [],
+        fullList: [],
+      });
     }
 
-    const pointRows = await Submission.aggregate([
-      { $match: { status: 'Approved' } },
-      { $group: { _id: '$studentId', totalPoints: { $sum: '$pointsAwarded' }, submissions: { $sum: 1 } } },
+    const studentIds = students.map((student) => student._id);
+    const approvedStatuses = ['Approved', 'HODApproved', 'FacultyApproved'];
+    const approvedRows = await Submission.aggregate([
+      { $match: { status: { $in: approvedStatuses }, studentId: { $in: studentIds } } },
+      { $group: { _id: '$studentId', totalApprovedPoints: { $sum: '$pointsAwarded' }, submissions: { $sum: 1 } } },
     ]);
-    const pointsById = new Map(pointRows.map((row) => [String(row._id), row]));
 
-    const students = await User.find(scopeFilter).select('name regNo registerNumber section batch semesterBatch departmentId school').sort({ name: 1 }).lean();
-    const leaderboard = students
-      .map((s) => ({
-        _id: s._id,
-        name: s.name,
-        registerNumber: s.registerNumber || s.regNo || '',
-        section: s.section || '',
-        totalPoints: pointsById.get(String(s._id))?.totalPoints || 0,
-        submissions: pointsById.get(String(s._id))?.submissions || 0,
-      }))
-      .sort((a, b) => b.totalPoints - a.totalPoints || a.name.localeCompare(b.name));
+    const pointsById = new Map(approvedRows.map((row) => [String(row._id), Number(row.totalApprovedPoints || 0)]));
+    const submissionsById = new Map(approvedRows.map((row) => [String(row._id), Number(row.submissions || 0)]));
 
-    let rank = 0;
-    let previous = null;
-    leaderboard.forEach((item, index) => {
-      if (previous === null || item.totalPoints !== previous) rank = index + 1;
-      item.rank = rank;
-      previous = item.totalPoints;
+    const leaderboardEntries = students
+      .map((student) => {
+        // Prefer the gamification-synced totals (updated by gamificationService on every
+        // faculty/HOD approval), falling back to live aggregation for unsynced records.
+        const hasSynced = Number.isFinite(Number(student.totalPoints)) && Number(student.totalPoints) > 0;
+        const totalApprovedPoints = hasSynced
+          ? Number(student.totalPoints || 0)
+          : pointsById.get(String(student._id)) || 0;
+        const approvedCount = hasSynced
+          ? Number(student.approvedSubmissions || 0)
+          : submissionsById.get(String(student._id)) || 0;
+        const regNo = student.registerNumber || student.regNo || 'N/A';
+        const department = student.department || 'Unassigned';
+        return {
+          _id: student._id,
+          name: student.name || 'Student',
+          regNo,
+          department,
+          totalApprovedPoints,
+          approvedSubmissions: approvedCount,
+          isCurrentUser: String(student._id) === String(req.user.id),
+        };
+      })
+      .sort((a, b) => b.totalApprovedPoints - a.totalApprovedPoints || a.name.localeCompare(b.name));
+
+    let currentRank = 0;
+    let previousPoints = null;
+    leaderboardEntries.forEach((entry, index) => {
+      if (previousPoints === null || entry.totalApprovedPoints !== previousPoints) {
+        currentRank = index + 1;
+        previousPoints = entry.totalApprovedPoints;
+      }
+      entry.rank = currentRank;
     });
 
-    const myEntry = leaderboard.find((item) => String(item._id) === String(req.user.id));
+    const currentStudentEntry = leaderboardEntries.find((entry) => entry.isCurrentUser) || null;
+    const currentStudent = currentStudentEntry
+      ? {
+          rank: currentStudentEntry.rank,
+          totalApprovedPoints: currentStudentEntry.totalApprovedPoints,
+        }
+      : null;
+
+    const topThree = leaderboardEntries.slice(0, 3).map((entry) => ({
+      rank: entry.rank,
+      name: entry.name,
+      regNo: entry.regNo,
+      department: entry.department,
+      totalApprovedPoints: entry.totalApprovedPoints,
+      avatarInitial: (entry.name || 'S').trim().charAt(0).toUpperCase(),
+      isCurrentUser: entry.isCurrentUser,
+    }));
+
+    const fullList = leaderboardEntries.map((entry) => ({
+      rank: entry.rank,
+      name: entry.name,
+      regNo: entry.regNo,
+      department: entry.department,
+      totalApprovedPoints: entry.totalApprovedPoints,
+      isCurrentUser: entry.isCurrentUser,
+    }));
+
     const streak = await calculateStreak(req.user.id);
 
     return sendSuccess(res, 200, 'Leaderboard fetched', {
-      leaderboard: leaderboard.slice(0, 100),
-      total: leaderboard.length,
-      myRank: myEntry?.rank || 0,
-      myPoints: myEntry?.totalPoints || pointsById.get(String(req.user.id))?.totalPoints || 0,
+      currentStudent,
+      topThree,
+      fullList,
       streak,
-      scope: scopeLabel,
+      total: fullList.length,
     });
   } catch (error) {
     next(error);

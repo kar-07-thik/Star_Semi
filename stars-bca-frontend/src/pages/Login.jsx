@@ -55,8 +55,14 @@ export default function Login() {
       }
       localStorage.setItem('stars_token', authData.token)
       localStorage.setItem('stars_user', JSON.stringify(authData.user || {}))
-      const redirectRole = authData.user?.role === 'student' ? 'student' : authData.user?.role === 'admin' ? 'principal' : 'faculty'
-      navigate(redirectRole === 'student' ? '/student' : redirectRole === 'principal' ? '/principal' : '/faculty')
+      const user = authData.user || {}
+      let redirectPath = '/faculty'
+      if (user.role === 'student') {
+        redirectPath = '/student'
+      } else if (user.role === 'admin') {
+        redirectPath = user.accountType === 'hod' ? '/hod' : '/principal'
+      }
+      navigate(redirectPath)
     } catch (err) {
       const message = err?.message || 'Login failed'
       setError(message.includes('Invalid') || message.includes('credentials') ? 'Invalid credentials. Please check your username and password.' : message)
