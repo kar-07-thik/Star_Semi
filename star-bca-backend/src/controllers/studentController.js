@@ -224,6 +224,17 @@ const submitActivity = async (req, res, next) => {
 
     reviewSubmission(submission._id).catch((error) => console.error('[AI] auto review failed:', error.message));
 
+    const studentInfo = await User.findById(req.user.id).select('name assignedFacultyId').lean();
+    if (studentInfo?.assignedFacultyId) {
+      await createNotification({
+        userId: studentInfo.assignedFacultyId,
+        type: 'submission',
+        title: 'New submission to review',
+        message: `${studentInfo.name} submitted "${activity.activityName}" and is waiting for your review.`,
+        link: '/faculty/reviews',
+      });
+    }
+
     const responsePayload = sanitizeSubmission(submission);
     return sendSuccess(res, 201, 'Submission uploaded successfully', responsePayload);
   } catch (error) {
@@ -242,7 +253,7 @@ const getMySubmissions = async (req, res, next) => {
     if (status) query.status = status;
 
     const submissions = await Submission.find(query)
-      .populate('activityId', 'activityName maximumPoints')
+      .populate('activityId', 'activityName maximumPoints vertical')
       .sort({ submittedAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit);

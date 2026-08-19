@@ -31,7 +31,7 @@ function providerConfig(provider) {
   if (provider === 'groq') {
     return {
       label: 'Groq',
-      model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+      model: process.env.GROQ_MODEL || 'openai/gpt-oss-120b',
     };
   }
   return { label: 'Rule Engine', model: 'rule-based-fallback' };

@@ -27,8 +27,10 @@ const NAV = {
   ],
   faculty: [
     { to: '/faculty', label: 'Dashboard', icon: '\u2302' },
-    { to: '/faculty/bulk-academic-metrics', label: 'Bulk Upload — Academic Metrics', icon: '\u2191' },
+    { to: '/faculty/reviews', label: 'Review Submissions', icon: '\u2191' },
+    { to: '/faculty/bulk-academic-metrics', label: 'Bulk Upload & Records', icon: '\u2191' },
     { to: '/faculty/scoreboard', label: 'Scoreboard', icon: '\u25C8' },
+    { to: '/faculty/notifications', label: 'Notifications', icon: '\u26A0' },
   ],
   principal: [
     { to: '/principal', label: 'Performance Dashboard', icon: '\u25C8' },

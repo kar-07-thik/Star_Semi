@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts'
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell, Legend } from 'recharts'
 import Shell from '../components/Shell.jsx'
-import { StatCard, StatusBadge, Modal, Button, PageHeader, Card, Toast, EmptyState, LoadingState, Field, Input, Textarea, Select, ConfirmDialog } from '../components/UI.jsx'
-import { getTeacherDashboard, getTeacherSubmissions, approveSubmission, rejectSubmission, getSubmissionFileBlob, runAiReview, applyAiReview, bulkApproveSubmissions, bulkRejectSubmissions, exportTeacherSubmissions } from '../utils/api.js'
+import { StatCard, StatusBadge, Modal, Button, PageHeader, Card, Toast, EmptyState, Field, Input, Textarea, Select, ConfirmDialog } from '../components/UI.jsx'
+import { getTeacherDashboard, getTeacherSubmissions, approveSubmission, rejectSubmission, getSubmissionFileBlob, runAiReview, applyAiReview, bulkApproveSubmissions, bulkRejectSubmissions, exportTeacherSubmissions, downloadPdfReport, autoApproveByAi, getScoreboard, getTeacherNotifications } from '../utils/api.js'
 import ScoreboardPage from './ScoreboardPage.jsx'
 import BulkAcademicMetricsUpload from './BulkAcademicMetricsUpload.jsx'
+import FacultyNotificationsPage from './FacultyNotificationsPage.jsx'
 
 /* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
 
@@ -54,7 +55,7 @@ const STATUS_TABS = [
   { key: 'Rejected', label: 'Rejected' },
 ]
 
-function FacultyHomePage() {
+function FacultyHomePage({ reviewsOnly = false }) {
   const [submissions, setSubmissions] = useState([])
   const [stats, setStats] = useState({ pending: 0, approved: 0, rejected: 0, totalStudents: 0, totalPointsAwarded: 0 })
   const [reviewing, setReviewing] = useState(null)
@@ -62,7 +63,7 @@ function FacultyHomePage() {
   const [remarks, setRemarks] = useState('')
   const [reviewHistory, setReviewHistory] = useState([])
   const [toast, setToast] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const [, setLoading] = useState(true)
   const [expandedStudents, setExpandedStudents] = useState([])
   const [aiLoading, setAiLoading] = useState(false)
   const [selectedIds, setSelectedIds] = useState([])
@@ -71,15 +72,28 @@ function FacultyHomePage() {
   const [bulkRemarks, setBulkRemarks] = useState('')
   const [exporting, setExporting] = useState(false)
   const [statusFilter, setStatusFilter] = useState('Pending')
+  const [autoApproving, setAutoApproving] = useState(false)
+  const [autoApproveConfirm, setAutoApproveConfirm] = useState(false)
+  const [generatingPdf, setGeneratingPdf] = useState(false)
+  const [topStudents, setTopStudents] = useState([])
+  const [notificationsUnread, setNotificationsUnread] = useState(0)
 
   const currentUser = React.useMemo(() => {
     try { return JSON.parse(localStorage.getItem('stars_user') || '{}') } catch { return {} }
   }, [])
 
   const loadCurrent = useCallback(async () => {
-    const [submissionsRes, dashboardRes] = await Promise.all([getTeacherSubmissions(50, statusFilter), getTeacherDashboard()])
+    const [submissionsRes, dashboardRes, scoreboardRes] = await Promise.all([
+      getTeacherSubmissions(50, statusFilter),
+      getTeacherDashboard(),
+      getScoreboard().catch(() => ({ data: { topStudents: [] } }))
+    ])
     setSubmissions(submissionsRes.data.submissions || [])
     setStats(dashboardRes.data)
+    setTopStudents(scoreboardRes.data?.topStudents || [])
+    getTeacherNotifications(1, 1)
+      .then((res) => setNotificationsUnread(res.data?.unread || 0))
+      .catch(() => {})
   }, [statusFilter])
 
   useEffect(() => {
@@ -89,12 +103,6 @@ function FacultyHomePage() {
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [statusFilter, loadCurrent])
-
-  const chartData = [
-    { name: 'Pending', pct: stats.pending, fill: 'var(--color-amber-500)' },
-    { name: 'Approved', pct: stats.approved, fill: 'var(--color-leaf-500)' },
-    { name: 'Rejected', pct: stats.rejected, fill: 'var(--color-rose-500)' },
-  ]
 
   const groupedSubmissions = useMemo(() => {
     const groups = []
@@ -121,6 +129,13 @@ function FacultyHomePage() {
 
     return groups
   }, [submissions])
+
+  const analyticsData = useMemo(() => [
+    { name: 'Pending Reviews', value: stats.pending, fill: 'var(--color-amber-500)' },
+    { name: 'Approved Tasks', value: stats.approved, fill: 'var(--color-leaf-500)' },
+    { name: 'Rejected Tasks', value: stats.rejected, fill: 'var(--color-rose-500)' },
+    { name: 'Total Students', value: stats.totalStudents, fill: 'var(--color-brand-500)' },
+  ], [stats])
 
   function toggleStudent(studentKey) {
     setExpandedStudents((prev) => (
@@ -176,6 +191,34 @@ function FacultyHomePage() {
       setToast({ message: error.message || 'Export failed', tone: 'error' })
     } finally {
       setExporting(false)
+    }
+  }
+
+  async function handlePdfExport(type = 'submissions') {
+    setGeneratingPdf(true)
+    try {
+      await downloadPdfReport(type, statusFilter)
+      setToast({ message: `PDF report downloaded successfully`, tone: 'success' })
+    } catch (error) {
+      setToast({ message: error.message || 'PDF export failed', tone: 'error' })
+    } finally {
+      setGeneratingPdf(false)
+    }
+  }
+
+  async function handleAutoApprove() {
+    setAutoApproving(true)
+    setAutoApproveConfirm(false)
+    try {
+      const result = await autoApproveByAi(selectedIds.length > 0 ? selectedIds : [])
+      const { approved = 0, skipped = 0, failed = 0 } = result.data || {}
+      setToast({ message: `AI Auto-Approve: ${approved} approved, ${skipped} skipped, ${failed} failed`, tone: approved > 0 ? 'success' : 'warning' })
+      setSelectedIds([])
+      loadCurrent().catch(() => {})
+    } catch (error) {
+      setToast({ message: error.message || 'Auto-approve failed', tone: 'error' })
+    } finally {
+      setAutoApproving(false)
     }
   }
 
@@ -268,21 +311,25 @@ function FacultyHomePage() {
     }
   }
 
-  if (loading) {
-    return (
-      <Shell role="faculty" userName={currentUser.name || 'Faculty'} department={currentUser.department || 'Department'}>
-        <LoadingState rows={4} />
-      </Shell>
-    )
-  }
-
   return (
-    <Shell role="faculty" userName={currentUser.name || 'Faculty'} department={currentUser.department || 'Department'} badges={{ '/faculty/reviews': stats.pending }}>
+    <Shell role="faculty" userName={currentUser.name || 'Faculty'} department={currentUser.department || 'Department'} badges={{ '/faculty/reviews': stats.pending, '/faculty/notifications': notificationsUnread }}>
       <PageHeader
-        title="Faculty Review Dashboard"
+        title={reviewsOnly ? 'Review Submissions' : 'Faculty Review Dashboard'}
         subtitle="Verify evidence, score submissions, and keep student STAR records up to date."
         actions={
-          <Button variant="outline" onClick={handleExport} loading={exporting}>⬇ Export Excel</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => handlePdfExport('submissions')} loading={generatingPdf}>
+              ⬇ PDF Report
+            </Button>
+            <Button variant="outline" onClick={handleExport} loading={exporting}>
+              ⬇ Export Excel
+            </Button>
+            {statusFilter === 'Pending' && (
+              <Button variant="primary" onClick={() => setAutoApproveConfirm(true)} loading={autoApproving}>
+                ✨ Auto-Approve AI
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -295,8 +342,39 @@ function FacultyHomePage() {
         <StatCard label="Total Students" value={stats.totalStudents} sub="Registered learners" accent="brand" />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2">
+      {!reviewsOnly && (
+        <Card className="p-6 mb-8">
+          <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+            <div>
+              <h2 className="font-display text-lg font-semibold tracking-tight text-ink">Analytics</h2>
+              <p className="mt-1 text-sm text-slate-400">Review workload and department numbers at a glance.</p>
+            </div>
+          </div>
+          <div className="mt-5 h-72 w-full rounded-md border border-rule bg-paper p-4">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={analyticsData} barGap={12}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" vertical={false} />
+                <XAxis dataKey="name" tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  cursor={{ fill: 'var(--color-paper)' }}
+                  contentStyle={{ borderRadius: 8, border: '1px solid var(--color-rule)', background: 'var(--color-card)' }}
+                />
+                <Legend />
+                <Bar dataKey="value" name="Count" radius={[4, 4, 0, 0]}>
+                  {analyticsData.map((entry, index) => (
+                    <Cell key={`${entry.name}-${index}`} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
+
+      {reviewsOnly && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2">
           <div className="mb-3 flex items-center gap-6 border-b border-rule">
             {STATUS_TABS.map((tab) => (
               <button
@@ -475,23 +553,43 @@ function FacultyHomePage() {
         </div>
 
         <div>
-          <h2 className="font-display text-lg font-semibold text-ink mb-3">Review Status</h2>
-          <Card className="h-72 p-5">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData}>
-                <CartesianGrid vertical={false} stroke="var(--color-rule)" />
-                <XAxis dataKey="name" tick={{ fontSize: 12, fill: 'var(--color-slate-400)' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 12, fill: 'var(--color-slate-400)' }} axisLine={false} tickLine={false} width={30} />
-                <Tooltip cursor={{ fill: 'var(--color-paper)' }} contentStyle={{ borderRadius: 8, border: '1px solid var(--color-rule)', background: 'var(--color-card)' }} />
-                <Bar dataKey="pct" radius={[3, 3, 0, 0]} maxBarSize={48}>
-                  {chartData.map((entry) => <Cell key={entry.name} fill={entry.fill} />)}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </Card>
-          <p className="text-xs text-slate-400 mt-2">Submissions grouped by review status.</p>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-display text-lg font-semibold text-ink">Top Students</h2>
+            <span className="text-xs text-slate-400">Ranked by approved STAR points</span>
+          </div>
+          {topStudents.length > 0 ? (
+            <Card className="p-5">
+              <div className="space-y-3">
+                {topStudents.map((student, index) => (
+                  <div key={student._id} className="flex items-center gap-3">
+                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-display text-sm font-semibold ${
+                      index === 0 ? 'bg-amber-100 text-amber-700' : index === 1 ? 'bg-slate-200 text-slate-600' : index === 2 ? 'bg-orange-100 text-orange-700' : 'bg-brand-50 text-brand-600'
+                    }`}>
+                      #{student.rank || index + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-ink">{student.name}</p>
+                      <p className="truncate text-xs text-slate-400">{student.registerNumber || student.regNo || ''}</p>
+                    </div>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 font-mono text-sm font-semibold text-brand-600">
+                      {student.totalPoints || 0} SP
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : (
+            <Card className="p-5">
+              <EmptyState
+                icon="🏆"
+                title="No data yet"
+                description="Top students will appear here once submissions are approved."
+              />
+            </Card>
+          )}
+          </div>
         </div>
-      </div>
+      )}
 
       <Modal
         open={!!reviewing}
@@ -636,6 +734,21 @@ function FacultyHomePage() {
         onInputChange={setBulkRemarks}
         inputPlaceholder={bulkConfirm?.action === 'Rejected' ? 'Explain why submissions are being rejected…' : undefined}
       />
+
+      <ConfirmDialog
+        open={autoApproveConfirm}
+        onClose={() => setAutoApproveConfirm(false)}
+        title="Auto-Approve Submissions with AI"
+        message={
+          selectedIds.length > 0
+            ? `Run AI review on ${selectedIds.length} selected submission(s) and auto-approve those with "Approve" recommendation (confidence >= 50%)? Skipped submissions will remain pending.`
+            : 'Run AI review on ALL pending submissions and auto-approve those with "Approve" recommendation (confidence >= 50%)? Skipped submissions will remain pending.'
+        }
+        confirmLabel="Run Auto-Approve"
+        tone="primary"
+        onConfirm={handleAutoApprove}
+        loading={autoApproving}
+      />
     </Shell>
   )
 }
@@ -644,9 +757,10 @@ export default function FacultyDashboard() {
   return (
     <Routes>
       <Route path="" element={<FacultyHomePage />} />
-      <Route path="reviews" element={<Navigate to="/faculty" replace />} />
+      <Route path="reviews" element={<FacultyHomePage reviewsOnly />} />
       <Route path="scoreboard" element={<ScoreboardPage />} />
       <Route path="bulk-academic-metrics" element={<BulkAcademicMetricsUpload />} />
+      <Route path="notifications" element={<FacultyNotificationsPage />} />
       <Route path="*" element={<Navigate to="/faculty" replace />} />
     </Routes>
   )

@@ -398,18 +398,6 @@ export default function PrincipalDashboard() {
     }
   }
 
-  async function handleResetDepartment(departmentId) {
-    try {
-      const department = deanSchoolDepartments.find((item) => item._id === departmentId)
-      const departmentLabel = department ? `${department.name}${department.code ? ` (${department.code})` : ''}` : 'this department'
-      notify(`Department reset is not yet implemented for ${departmentLabel}.`, 'info')
-    } catch (error) {
-      notify(error.message || 'Unable to reset department', 'error')
-    } finally {
-      setDepartmentDeleteTarget(null)
-    }
-  }
-
   async function handleDeleteHod(hodId) {
     try {
       await deleteUser(hodId)
@@ -755,7 +743,7 @@ export default function PrincipalDashboard() {
                 hods={deanSchoolHods}
                 onEditDepartment={openDepartmentEditor}
                 onDeleteDepartment={(department) => setDepartmentDeleteTarget(department)}
-                onResetDepartment={(department) => setDepartmentDeleteTarget(department)}
+                
                 onEditHod={openHodEditor}
                 onDeleteHod={(hod) => setHodDeleteTarget(hod)}
                 onResetHod={handleResetHod}
@@ -1075,7 +1063,7 @@ export default function PrincipalDashboard() {
   )
 }
 
-function DeanUserManagementPanel({ departments, hods, onEditDepartment, onDeleteDepartment, onResetDepartment, onEditHod, onDeleteHod, onResetHod }) {
+function DeanUserManagementPanel({ departments, hods, onEditDepartment, onDeleteDepartment, onEditHod, onDeleteHod, onResetHod }) {
   return (
     <Card className="p-5">
       <div className="mb-6">
@@ -1127,7 +1115,7 @@ function DeanUserManagementPanel({ departments, hods, onEditDepartment, onDelete
               icon="⊠"
               title="No departments created yet"
               description="Create your first department to organize students and HODs."
-              action={<p className="text-xs text-slate-500 mt-2">Use the "Add Department" form above to get started.</p>}
+              action={<p className="text-xs text-slate-500 mt-2">Use the &quot;Add Department&quot; form above to get started.</p>}
             />
           )}
         </div>
@@ -1179,7 +1167,7 @@ function DeanUserManagementPanel({ departments, hods, onEditDepartment, onDelete
               icon="👤"
               title="No HODs assigned yet"
               description="Create HOD accounts to manage departments and review submissions."
-              action={<p className="text-xs text-slate-500 mt-2">Use the "Add HOD" form above to assign a head of department.</p>}
+              action={<p className="text-xs text-slate-500 mt-2">Use the &quot;Add HOD&quot; form above to assign a head of department.</p>}
             />
           )}
         </div>

@@ -67,14 +67,15 @@ export default function StudentDashboardHome({ student, points, completed, pendi
       const matchingActivities = activities.filter((activity) => normalizeVerticalKey(activity.vertical) === vertical.key)
       const totalActivities = matchingActivities.length
       const approvedActivityIds = new Set()
+      const EARNED_STATUSES = ['FacultyApproved', 'HODApproved', 'Approved']
       const approvedPoints = submissions.reduce((sum, submission) => {
-        if (submission.status !== 'Approved') return sum
+        if (!EARNED_STATUSES.includes(submission.status)) return sum
         const activityId = submission.activityId?._id || submission.activityId || submission.activity?.id || submission.activityId?.activityName
         const activity = activityId ? activityLookup[activityId] : null
-        if (!activity) return sum
-        const activityVerticalKey = normalizeVerticalKey(activity.vertical)
+        const verticalName = activity?.vertical || submission.activityId?.vertical || submission.vertical || ''
+        const activityVerticalKey = normalizeVerticalKey(verticalName)
         if (activityVerticalKey !== vertical.key) return sum
-        approvedActivityIds.add(activityId || activity.activityName)
+        approvedActivityIds.add(activityId || verticalName)
         const awarded = Number(submission.pointsAwarded ?? submission.suggestedPoints ?? 0)
         return sum + (Number.isFinite(awarded) ? awarded : 0)
       }, 0)

@@ -123,6 +123,26 @@ export async function deleteStudentNotifications(ids) {
   return request('/api/student/notifications', { method: 'DELETE', body: { ids } })
 }
 
+export async function getTeacherNotifications(page = 1, limit = 20) {
+  return request(`/api/teacher/notifications?page=${page}&limit=${limit}`)
+}
+
+export async function markTeacherNotificationRead(id) {
+  return request(`/api/teacher/notifications/${id}/read`, { method: 'PUT' })
+}
+
+export async function markAllTeacherNotificationsRead() {
+  return request('/api/teacher/notifications/read-all', { method: 'PUT' })
+}
+
+export async function deleteTeacherNotification(id) {
+  return request(`/api/teacher/notifications/${id}`, { method: 'DELETE' })
+}
+
+export async function deleteTeacherNotifications(ids) {
+  return request('/api/teacher/notifications', { method: 'DELETE', body: { ids } })
+}
+
 export async function getStudentLeaderboard(scope = 'batch') {
   return request(`/api/student/leaderboard?scope=${encodeURIComponent(scope)}`)
 }
@@ -380,6 +400,10 @@ export function downloadAcademicMetricsTemplate() {
   return downloadFile('/api/teacher/academic-metrics/template', 'academic-metrics-template.xlsx')
 }
 
+export function downloadAcademicMetricsCsvTemplate() {
+  return downloadFile('/api/teacher/academic-metrics/template-csv', 'academic-metrics-template.csv')
+}
+
 export async function bulkUploadAcademicMetrics(rows) {
   return request('/api/teacher/academic-metrics/bulk-upload', {
     method: 'POST',
@@ -389,4 +413,36 @@ export async function bulkUploadAcademicMetrics(rows) {
 
 export async function getScoreboard() {
   return request('/api/teacher/scoreboard')
+}
+
+export function downloadPdfReport(type = 'submissions', status = 'FacultyApproved') {
+  return downloadFile(`/api/teacher/reports/pdf?type=${type}&status=${status}`, `${type}-report.pdf`)
+}
+
+export async function autoApproveByAi(ids = []) {
+  return request('/api/teacher/submissions/auto-approve-ai', {
+    method: 'POST',
+    body: { ids }
+  })
+}
+
+export async function getStudentAcademicRecords(search = '', batch = '') {
+  const params = new URLSearchParams()
+  if (search) params.set('search', search)
+  if (batch) params.set('batch', batch)
+  const query = params.toString()
+  return request(`/api/teacher/academic-records${query ? '?' + query : ''}`)
+}
+
+export async function updateAcademicRecord(id, payload) {
+  return request(`/api/teacher/academic-records/${id}`, {
+    method: 'PUT',
+    body: payload
+  })
+}
+
+export async function deleteAcademicRecord(id) {
+  return request(`/api/teacher/academic-records/${id}`, {
+    method: 'DELETE'
+  })
 }

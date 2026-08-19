@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react'
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell, Legend } from 'recharts'
 import Shell from '../components/Shell.jsx'
-import { PageHeader, Card, StatCard, LoadingState, EmptyState, Toast, Input, Field } from '../components/UI.jsx'
+import { PageHeader, Card, LoadingState, EmptyState, Toast, Input, Field } from '../components/UI.jsx'
 import { getScoreboard } from '../utils/api.js'
 
 export default function ScoreboardPage() {
@@ -44,6 +45,14 @@ export default function ScoreboardPage() {
     )
   }, [scoreboard.students, search])
 
+  const progressData = useMemo(() =>
+    filteredStudents.map((student) => ({
+      name: student.registerNumber || student.name,
+      points: student.totalPoints || 0,
+      submissions: student.submissions?.length || 0,
+    }))
+  , [filteredStudents])
+
   function toggleRow(studentId) {
     setExpandedRows((prev) => {
       const next = new Set(prev)
@@ -83,11 +92,43 @@ export default function ScoreboardPage() {
           </Field>
         </Card>
 
+        {progressData.length > 0 && (
+          <Card className="p-6">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-ink">Student Progress Report</h2>
+              <p className="mt-1 text-sm text-slate-400">Total STAR points earned per student.</p>
+            </div>
+            <div className="mt-5 overflow-x-auto">
+              <div className="h-72 min-w-[640px] rounded-md border border-rule bg-paper p-4">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={progressData} barGap={8}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" vertical={false} />
+                    <XAxis dataKey="name" tick={{ fill: 'var(--color-slate-400)', fontSize: 10 }} axisLine={false} tickLine={false} interval={0} />
+                    <YAxis allowDecimals={false} tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                    <Tooltip
+                      cursor={{ fill: 'var(--color-paper)' }}
+                      contentStyle={{ borderRadius: 8, border: '1px solid var(--color-rule)', background: 'var(--color-card)', color: 'var(--color-ink)' }}
+                      formatter={(value, name) => [value, name === 'points' ? 'STAR Points' : 'Submissions']}
+                    />
+                    <Legend wrapperStyle={{ fontSize: 12 }} />
+                    <Bar dataKey="points" name="STAR Points" radius={[4, 4, 0, 0]}>
+                      {progressData.map((entry, index) => (
+                        <Cell key={`${entry.name}-${index}`} fill={index === 0 ? 'var(--color-amber-500)' : 'var(--color-brand-500)'} />
+                      ))}
+                    </Bar>
+                    <Bar dataKey="submissions" name="Submissions" radius={[4, 4, 0, 0]} fill="var(--color-slate-300)" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </Card>
+        )}
+
         {scoreboard.topStudents.length > 0 && (
           <div>
             <h2 className="font-display text-lg font-semibold text-ink mb-4">Top Students</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-              {scoreboard.topStudents.map((student, index) => (
+              {scoreboard.topStudents.map((student) => (
                 <Card key={student._id} className="p-5 relative">
                   <span className="absolute -top-3 -right-3 flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 font-display text-lg font-semibold text-brand-600">
                     #{student.rank}
