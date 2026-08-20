@@ -1,8 +1,236 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react'
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell, Legend } from 'recharts'
 import Shell from '../components/Shell.jsx'
-import { PageHeader, Card, LoadingState, EmptyState, Toast, Input, Field } from '../components/UI.jsx'
-import { getScoreboard } from '../utils/api.js'
+import { PageHeader, Card, LoadingState, EmptyState, Toast, Input, Field, StatCard } from '../components/UI.jsx'
+import { getScoreboard, getStudentVerticalPerformance } from '../utils/api.js'
+
+function studentInitials(name) {
+  return (name || '?')
+    .split(/\s+/)
+    .map((w) => w[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+}
+
+function formatVerticalName(name) {
+  if (!name) return name
+  const match = String(name).match(/^V(\d+)\s*[-–—]\s*(.+)$/)
+  return match ? `Vertical ${match[1]} - ${match[2]}` : String(name)
+}
+
+const MEDAL_STYLES = [
+  {
+    ring: 'ring-amber-400/50',
+    badge: 'bg-amber-100 text-amber-700',
+    grad: 'from-amber-50 via-yellow-50 to-orange-50',
+    text: 'text-amber-600',
+  },
+  {
+    ring: 'ring-slate-300/50',
+    badge: 'bg-slate-200 text-slate-600',
+    grad: 'from-slate-50 to-slate-100',
+    text: 'text-slate-500',
+  },
+  {
+    ring: 'ring-orange-300/50',
+    badge: 'bg-orange-100 text-orange-700',
+    grad: 'from-orange-50 to-amber-50',
+    text: 'text-orange-600',
+  },
+]
+
+function Podium({ topStudents }) {
+  if (!topStudents || topStudents.length === 0) return null
+
+  const ordered = [...topStudents].sort((a, b) => (a.rank || 0) - (b.rank || 0))
+  const [first, second, third] = [ordered[0], ordered[1], ordered[2]]
+  const maxPoints = Math.max(1, ...ordered.map((s) => s.totalPoints || 0))
+
+  const renderCard = (student, index) => {
+    if (!student) return null
+    const medal = MEDAL_STYLES[index] || MEDAL_STYLES[0]
+    const pct = Math.max(4, ((student.totalPoints || 0) / maxPoints) * 100)
+    const rank = student.rank || index + 1
+    return (
+      <div
+        key={student._id}
+        className={`relative overflow-hidden rounded-2xl border border-rule bg-gradient-to-b ${medal.grad} p-5 text-center ring-4 ${medal.ring} ${index === 0 ? 'lg:-translate-y-2 lg:scale-105' : ''}`}
+      >
+        {index === 0 && (
+          <div className="mx-auto mb-2 flex h-8 w-8 items-center justify-center rounded-full bg-amber-100 text-amber-600">
+            <svg viewBox="0 0 24 24" fill="currentColor" className="h-5 w-5">
+              <path fillRule="evenodd" d="M12 1.5a1 1 0 01.93.63l1.85 3.74 4.13.6a1 1 0 01.56 1.7l-3 2.92.71 4.13a1 1 0 01-1.45 1.05L12 14.34l-3.73 1.96a1 1 0 01-1.45-1.05l.71-4.13-3-2.92a1 1 0 01.56-1.7l4.13-.6 1.85-3.74A1 1 0 0112 1.5z" clipRule="evenodd" />
+            </svg>
+          </div>
+        )}
+        <div className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full ${medal.badge} font-display text-sm font-bold ${medal.text}`}>
+          {rank}
+        </div>
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-ink font-display text-lg font-bold text-paper shadow-soft">
+          {studentInitials(student.name)}
+        </div>
+        <p className="mt-2 truncate text-sm font-semibold text-ink">{student.name}</p>
+        <p className="truncate text-[11px] text-slate-500">{student.registerNumber}</p>
+        <div className="mt-2 flex items-end justify-center gap-1">
+          <span className="font-mono text-2xl font-bold text-ink">{student.totalPoints || 0}</span>
+          <span className="pb-1 text-[11px] text-slate-500">SP</span>
+        </div>
+        <div className="mx-auto mt-3 h-1.5 max-w-[160px] overflow-hidden rounded-full bg-ink/10">
+          <div className="h-full rounded-full bg-gradient-to-r from-brand-600 to-brand-400 transition-[width] duration-500" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      {renderCard(second, 1)}
+      {renderCard(first, 0)}
+      {renderCard(third, 2)}
+    </div>
+  )
+}
+
+function VerticalPerfTick({ x, y, payload }) {
+  const label = payload?.value || ''
+  const display = label.length > 46 ? `${label.slice(0, 46).trimEnd()}…` : label
+  return (
+    <text x={x} y={y} dy={3} textAnchor="end" fill="var(--color-slate-600)" fontSize={10}>
+      {display}
+    </text>
+  )
+}
+
+function StudentVerticalPerformance() {
+  const [students, setStudents] = useState([])
+  const [studentId, setStudentId] = useState('')
+  const [verticals, setVerticals] = useState([])
+  const [verticalName, setVerticalName] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async (sid) => {
+    setLoading(true)
+    setError('')
+    try {
+      const res = await getStudentVerticalPerformance(sid)
+      const { students = [], verticals = [], student } = res.data || {}
+      setStudents(students)
+      setVerticals(verticals)
+      if (student) setStudentId(student._id)
+      setVerticalName((prev) => {
+        if (prev && verticals.some((v) => v.name === prev)) return prev
+        const preferred = verticals.find((v) => /community/i.test(v.name))
+        return preferred?.name || verticals[0]?.name || ''
+      })
+    } catch (e) {
+      setError(e.message || 'Unable to load vertical performance')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { load('') }, [load])
+
+  const handleStudentChange = (e) => {
+    const sid = e.target.value
+    setStudentId(sid)
+    if (sid) load(sid)
+  }
+
+  const selectedVertical = verticals.find((v) => v.name === verticalName) || null
+  const chartData = useMemo(
+    () => (selectedVertical?.activities || []).map((a) => ({ name: a.name, pointsEarned: a.pointsEarned, completed: a.completed ? 1 : 0 })),
+    [selectedVertical]
+  )
+  const axisWidth = useMemo(() => {
+    const longest = chartData.reduce((max, entry) => Math.max(max, (entry.name || '').length), 0)
+    return Math.min(280, Math.max(160, longest * 6.4 + 18))
+  }, [chartData])
+  const participation = selectedVertical?.totalActivities
+    ? Math.round((selectedVertical.completedActivities / selectedVertical.totalActivities) * 100)
+    : 0
+
+  return (
+    <Card className="p-5">
+      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+        <div className="min-w-0">
+          <h2 className="font-display text-base font-semibold text-ink">STAR Vertical Performance</h2>
+          <p className="mt-0.5 text-xs text-slate-400">Live activity data for {formatVerticalName(verticalName) || 'a vertical'}.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={studentId}
+            onChange={handleStudentChange}
+            className="rounded-md border border-rule bg-card px-3 py-1.5 text-xs font-medium text-ink focus-ring focus:border-brand-400"
+            aria-label="Select student"
+          >
+            <option value="">Select Student</option>
+            {students.map((s) => (
+              <option key={s._id} value={s._id}>{s.name} — {s.registerNumber || s.regNo || ''}</option>
+            ))}
+          </select>
+          <select
+            value={verticalName}
+            onChange={(e) => setVerticalName(e.target.value)}
+            className="rounded-md border border-rule bg-card px-3 py-1.5 text-xs font-medium text-ink focus-ring focus:border-brand-400"
+            aria-label="Select vertical"
+          >
+            {verticals.map((v) => (
+              <option key={v.name} value={v.name}>{formatVerticalName(v.name)}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {loading ? (
+        <p className="mt-6 text-sm text-slate-400 animate-pulse">Loading vertical performance…</p>
+      ) : error ? (
+        <p className="mt-6 text-sm text-rose-600">{error}</p>
+      ) : (
+        <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="h-72 rounded-md border border-rule bg-paper p-3 lg:col-span-2">
+            {chartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData} layout="vertical" margin={{ left: 0, right: 24 }} barCategoryGap="28%">
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" horizontal={false} />
+                  <XAxis type="number" allowDecimals={false} tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis type="category" dataKey="name" width={axisWidth} interval={0} tick={<VerticalPerfTick />} tickLine={false} axisLine={false} />
+                  <Tooltip cursor={{ fill: 'var(--color-paper)' }} contentStyle={{ borderRadius: 8, border: '1px solid var(--color-rule)', background: 'var(--color-card)', color: 'var(--color-ink)' }} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="pointsEarned" name="Points Earned" radius={[0, 4, 4, 0]} fill="var(--color-brand-500)" maxBarSize={12} />
+                  <Bar dataKey="completed" name="Completed" radius={[0, 4, 4, 0]} fill="var(--color-leaf-500)" maxBarSize={12} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="flex h-full items-center justify-center text-sm text-slate-400">No activities found in this vertical.</div>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <div className="rounded-md border border-rule bg-paper p-4">
+              <p className="text-[11px] uppercase tracking-[0.14em] text-slate-400">Selected Vertical</p>
+              <p className="mt-1 text-sm font-medium leading-snug text-ink">{formatVerticalName(selectedVertical?.name) || '—'}</p>
+              <p className="mt-2 text-sm text-slate-500">{selectedVertical?.completedActivities || 0} completed · {selectedVertical?.pointsEarned || 0} pts</p>
+            </div>
+            <div className="rounded-md border border-rule bg-paper p-4">
+              <p className="text-[11px] uppercase tracking-[0.14em] text-slate-400">Activities Completed</p>
+              <p className="mt-1 font-display text-2xl font-semibold text-ink">{selectedVertical?.completedActivities || 0} of {selectedVertical?.totalActivities || 0}</p>
+              <p className="mt-1 text-xs text-slate-400">{selectedVertical?.totalActivities || 0} total in vertical</p>
+            </div>
+            <div className="rounded-md border border-rule bg-paper p-4">
+              <p className="text-[11px] uppercase tracking-[0.14em] text-slate-400">Participation</p>
+              <p className="mt-1 font-display text-2xl font-semibold text-ink">{participation}%</p>
+              <p className="mt-1 text-xs text-slate-400">in this vertical</p>
+            </div>
+          </div>
+        </div>
+      )}
+    </Card>
+  )
+}
 
 export default function ScoreboardPage() {
   const [scoreboard, setScoreboard] = useState({ students: [], topStudents: [] })
@@ -53,6 +281,14 @@ export default function ScoreboardPage() {
     }))
   , [filteredStudents])
 
+  const summary = useMemo(() => {
+    const totalStudents = scoreboard.students.length
+    const totalPoints = scoreboard.students.reduce((sum, s) => sum + (s.totalPoints || 0), 0)
+    const avgPoints = totalStudents ? Math.round(totalPoints / totalStudents) : 0
+    const top = scoreboard.students[0]
+    return { totalStudents, totalPoints, avgPoints, top }
+  }, [scoreboard.students])
+
   function toggleRow(studentId) {
     setExpandedRows((prev) => {
       const next = new Set(prev)
@@ -75,22 +311,31 @@ export default function ScoreboardPage() {
       <div className="max-w-7xl space-y-6">
         <PageHeader
           title="Scoreboard"
-          subtitle="Ranked view of student STAR points with submission breakdown."
+          subtitle="Ranked view of student STAR points with vertical activity breakdown."
         />
 
         {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
 
-        <Card className="p-6">
-          <Field label="Search students" hint="Type name or register number to filter the list.">
-            <Input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by name or reg no..."
-              className="max-w-md"
-            />
-          </Field>
-        </Card>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard label="Total Students" value={summary.totalStudents} sub="Assigned to your department" accent="brand" />
+          <StatCard label="STAR Points Awarded" value={summary.totalPoints} sub="Across all students" accent="amber" />
+          <StatCard label="Average Points" value={summary.avgPoints} sub="Per student" accent="leaf" />
+          <StatCard label="Top Scorer" value={summary.top?.name || '—'} sub={summary.top ? `${summary.top.totalPoints || 0} SP` : 'No data yet'} accent="rose" />
+        </div>
+
+        {scoreboard.topStudents.length > 0 && (
+          <div>
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-ink">Leaderboard Podium</h2>
+                <p className="mt-1 text-sm text-slate-400">Celebrating the highest STAR point earners.</p>
+              </div>
+            </div>
+            <Podium topStudents={scoreboard.topStudents} />
+          </div>
+        )}
+
+        <StudentVerticalPerformance />
 
         {progressData.length > 0 && (
           <Card className="p-6">
@@ -124,29 +369,17 @@ export default function ScoreboardPage() {
           </Card>
         )}
 
-        {scoreboard.topStudents.length > 0 && (
-          <div>
-            <h2 className="font-display text-lg font-semibold text-ink mb-4">Top Students</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-              {scoreboard.topStudents.map((student) => (
-                <Card key={student._id} className="p-5 relative">
-                  <span className="absolute -top-3 -right-3 flex h-8 w-8 items-center justify-center rounded-full bg-brand-100 font-display text-lg font-semibold text-brand-600">
-                    #{student.rank}
-                  </span>
-                  <div className="text-center">
-                    <p className="font-display text-xl font-semibold text-ink">{student.name}</p>
-                    <p className="text-sm text-slate-400 mt-1">{student.registerNumber}</p>
-                    <div className="mt-3 flex items-center justify-center gap-2">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 font-mono text-brand-600 font-medium">
-                        {student.totalPoints} SP
-                      </span>
-                    </div>
-                  </div>
-                </Card>
-              ))}
-            </div>
-          </div>
-        )}
+        <Card className="p-6">
+          <Field label="Search students" hint="Type name or register number to filter the list.">
+            <Input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by name or reg no..."
+              className="max-w-md"
+            />
+          </Field>
+        </Card>
 
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
@@ -192,9 +425,14 @@ export default function ScoreboardPage() {
                             </button>
                           </td>
                           <td className="px-5 py-3">
-                            <div>
-                              <p className="font-medium text-ink">{student.name}</p>
-                              <p className="text-xs text-slate-400">{student.registerNumber}</p>
+                            <div className="flex items-center gap-3">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-50 font-display text-xs font-bold text-brand-600">
+                                {studentInitials(student.name)}
+                              </span>
+                              <div>
+                                <p className="font-medium text-ink">{student.name}</p>
+                                <p className="text-xs text-slate-400">{student.registerNumber}</p>
+                              </div>
                             </div>
                           </td>
                           <td className="px-5 py-3 text-right tabular font-display text-xl font-semibold text-ink">{student.totalPoints}</td>
@@ -212,7 +450,7 @@ export default function ScoreboardPage() {
                                       <p className="text-xs text-slate-400 flex flex-wrap gap-3">
                                         <span className="flex items-center gap-1">
                                           <span className="h-1.5 w-1.5 rounded-full bg-brand-300" />
-                                          {submission.vertical}
+                                          {formatVerticalName(submission.vertical) || 'Uncategorised'}
                                         </span>
                                         <span className="font-mono text-slate-500">
                                           {new Date(submission.submittedAt).toLocaleDateString()}

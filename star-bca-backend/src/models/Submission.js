@@ -48,5 +48,12 @@ const submissionSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 submissionSchema.index({ studentId: 1, status: 1 });
+submissionSchema.index(
+  { studentId: 1, activityId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: { $in: ['Pending', 'FacultyApproved', 'HODApproved', 'Approved'] } },
+  }
+);
 
 module.exports = mongoose.model('Submission', submissionSchema);

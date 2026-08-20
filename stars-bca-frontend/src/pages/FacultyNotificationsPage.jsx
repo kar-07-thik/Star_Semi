@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, Card, EmptyState, LoadingState, Toast } from '../components/UI.jsx'
+import Shell from '../components/Shell.jsx'
 import { getTeacherNotifications, markTeacherNotificationRead, markAllTeacherNotificationsRead, deleteTeacherNotification, deleteTeacherNotifications } from '../utils/api.js'
 
 /* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
@@ -13,6 +14,9 @@ const TYPE_LABEL = {
 }
 
 export default function FacultyNotificationsPage({ onUnreadChange }) {
+  const currentUser = useMemo(() => {
+    try { return JSON.parse(localStorage.getItem('stars_user') || '{}') } catch { return {} }
+  }, [])
   const [notifications, setNotifications] = useState([])
   const [unread, setUnread] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -124,10 +128,17 @@ export default function FacultyNotificationsPage({ onUnreadChange }) {
     }
   }
 
-  if (loading) return <LoadingState rows={4} />
+  if (loading) {
+    return (
+      <Shell role="faculty" userName={currentUser.name || 'Faculty'} department={currentUser.department || 'Department'} badges={{ '/faculty/notifications': unread }}>
+        <LoadingState rows={4} />
+      </Shell>
+    )
+  }
 
   return (
-    <div className="space-y-6">
+    <Shell role="faculty" userName={currentUser.name || 'Faculty'} department={currentUser.department || 'Department'} badges={{ '/faculty/notifications': unread }}>
+      <div className="space-y-6">
       {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
 
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
@@ -214,6 +225,7 @@ export default function FacultyNotificationsPage({ onUnreadChange }) {
       ) : (
         <EmptyState icon="○" title="No notifications yet" description="New submissions awaiting your review will appear here." />
       )}
-    </div>
+      </div>
+    </Shell>
   )
 }

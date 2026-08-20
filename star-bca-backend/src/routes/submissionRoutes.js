@@ -5,8 +5,8 @@ const { getAllSubmissions, getSubmissionFile } = require('../controllers/submiss
 
 const router = express.Router();
 
+router.get('/:id/file', authMiddleware, getSubmissionFile);
 router.use(authMiddleware, allowRoles('faculty', 'teacher'));
 router.get('/', getAllSubmissions);
-router.get('/:id/file', getSubmissionFile);
 
 module.exports = router;

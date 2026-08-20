@@ -10,7 +10,6 @@ import StudentSubmissionsPage from './StudentSubmissionsPage.jsx'
 import StudentProfileModal from './StudentProfileModal.jsx'
 import StudentLeaderboardPage from './StudentLeaderboardPage.jsx'
 import StudentNotificationsPage from './StudentNotificationsPage.jsx'
-import StudentPointsLedgerPage from './StudentPointsLedgerPage.jsx'
 
 /* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
 
@@ -486,7 +485,6 @@ export default function StudentDashboard() {
         <Route path="" element={<StudentDashboardHome student={student} points={points} completed={completed} pendingTasks={pendingTasks} pendingReview={pendingReview} submissions={submissions} recent={recent} activities={activities} />} />
         <Route path="tasks" element={<StudentTasksPage selectedVertical={selectedVertical} setSelectedVertical={setSelectedVertical} verticalOptions={verticalOptions} groupedTasks={groupedTasks} pendingTasks={pendingTasks} activityMeta={activityMeta} activityPage={activityPage} totalActivityPages={totalActivityPages} setActivityPage={setActivityPage} openUpload={openUpload} categoryById={categoryById} />} />
         <Route path="submissions" element={<StudentSubmissionsPage submissions={submissions} openUpload={openUpload} openEvidence={openEvidence} />} />
-        <Route path="points-ledger" element={<StudentPointsLedgerPage />} />
         <Route path="leaderboard" element={<StudentLeaderboardPage />} />
         <Route path="notifications" element={<StudentNotificationsPage onUnreadChange={setUnreadCount} />} />
         <Route path="*" element={<Navigate to="/student" replace />} />

@@ -151,24 +151,36 @@ const approveSubmission = async (req, res, next) => {
       return sendError(res, 400, 'Points awarded cannot exceed maximum points for the activity');
     }
 
-    submission.status = 'FacultyApproved';
-    submission.suggestedPoints = calculated.suggestedPoints;
-    submission.pointsAwarded = safePoints;
-    submission.teacherRemarks = teacherRemarks || calculated.scoreSummary;
-    submission.verifiedBy = req.user.id;
-    submission.verifiedAt = new Date();
-    await submission.save();
-    await syncStudentPoints(submission.studentId);
+    const updated = await Submission.findOneAndUpdate(
+      { _id: req.params.id, status: 'Pending' },
+      {
+        $set: {
+          status: 'FacultyApproved',
+          suggestedPoints: calculated.suggestedPoints,
+          pointsAwarded: safePoints,
+          teacherRemarks: teacherRemarks || calculated.scoreSummary,
+          verifiedBy: req.user.id,
+          verifiedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (!updated) {
+      return sendError(res, 409, 'Submission was already reviewed');
+    }
+
+    await syncStudentPoints(updated.studentId);
 
     await logAudit(req, {
       action: 'Submission approved by faculty',
       entityType: 'Submission',
-      entityId: submission._id,
+      entityId: updated._id,
       details: { activity: activity.activityName, pointsAwarded: safePoints },
     });
-    await notifySubmissionStatus({ submission, action: 'faculty-approved', actorName: req.user.name });
+    await notifySubmissionStatus({ submission: updated, action: 'faculty-approved', actorName: req.user.name });
 
-    return sendSuccess(res, 200, 'Submission approved — pending HOD verification', sanitizeSubmission(submission));
+    return sendSuccess(res, 200, 'Submission approved — pending HOD verification', sanitizeSubmission(updated));
   } catch (error) {
     next(error);
   }
@@ -185,23 +197,35 @@ const rejectSubmission = async (req, res, next) => {
       return sendError(res, 403, 'Only the recommended faculty can review this submission');
     }
 
-    submission.status = 'Rejected';
-    submission.teacherRemarks = teacherRemarks || 'Please resubmit with clearer evidence.';
-    submission.verifiedBy = req.user.id;
-    submission.verifiedAt = new Date();
-    submission.pointsAwarded = 0;
-    await submission.save();
-    await syncStudentPoints(submission.studentId);
+    const updated = await Submission.findOneAndUpdate(
+      { _id: req.params.id, status: 'Pending' },
+      {
+        $set: {
+          status: 'Rejected',
+          teacherRemarks: teacherRemarks || 'Please resubmit with clearer evidence.',
+          verifiedBy: req.user.id,
+          verifiedAt: new Date(),
+          pointsAwarded: 0,
+        },
+      },
+      { new: true }
+    );
+
+    if (!updated) {
+      return sendError(res, 409, 'Submission was already reviewed');
+    }
+
+    await syncStudentPoints(updated.studentId);
 
     await logAudit(req, {
       action: 'Submission rejected by faculty',
       entityType: 'Submission',
-      entityId: submission._id,
-      details: { teacherRemarks: submission.teacherRemarks },
+      entityId: updated._id,
+      details: { teacherRemarks: updated.teacherRemarks },
     });
-    await notifySubmissionStatus({ submission, action: 'rejected', actorName: req.user.name });
+    await notifySubmissionStatus({ submission: updated, action: 'rejected', actorName: req.user.name });
 
-    return sendSuccess(res, 200, 'Submission rejected successfully', sanitizeSubmission(submission));
+    return sendSuccess(res, 200, 'Submission rejected successfully', sanitizeSubmission(updated));
   } catch (error) {
     next(error);
   }
@@ -218,7 +242,6 @@ const bulkApproveSubmissions = async (req, res, next) => {
     let approved = 0;
     const affectedStudentIds = new Set();
     for (const submission of submissions) {
-      if (submission.status !== 'Pending') continue;
       const allowed = await validateFacultyAccess(submission, req.user.id);
       if (!allowed) continue;
 
@@ -227,15 +250,24 @@ const bulkApproveSubmissions = async (req, res, next) => {
       const safePoints = Number(pointsAwarded ?? calculated.suggestedPoints ?? calculated.pointsAwarded ?? 0);
       if (activity && safePoints > activity.maximumPoints) continue;
 
-      submission.status = 'FacultyApproved';
-      submission.suggestedPoints = calculated.suggestedPoints;
-      submission.pointsAwarded = safePoints;
-      submission.teacherRemarks = teacherRemarks || calculated.scoreSummary;
-      submission.verifiedBy = req.user.id;
-      submission.verifiedAt = new Date();
-      await submission.save();
-      await notifySubmissionStatus({ submission, action: 'faculty-approved', actorName: req.user.name });
-      affectedStudentIds.add(String(submission.studentId));
+      const updated = await Submission.findOneAndUpdate(
+        { _id: submission._id, status: 'Pending' },
+        {
+          $set: {
+            status: 'FacultyApproved',
+            suggestedPoints: calculated.suggestedPoints,
+            pointsAwarded: safePoints,
+            teacherRemarks: teacherRemarks || calculated.scoreSummary,
+            verifiedBy: req.user.id,
+            verifiedAt: new Date(),
+          },
+        },
+        { new: true }
+      );
+      if (!updated) continue;
+
+      await notifySubmissionStatus({ submission: updated, action: 'faculty-approved', actorName: req.user.name });
+      affectedStudentIds.add(String(updated.studentId));
       approved += 1;
     }
 
@@ -265,18 +297,26 @@ const bulkRejectSubmissions = async (req, res, next) => {
     let rejected = 0;
     const affectedStudentIds = new Set();
     for (const submission of submissions) {
-      if (submission.status !== 'Pending') continue;
       const allowed = await validateFacultyAccess(submission, req.user.id);
       if (!allowed) continue;
 
-      submission.status = 'Rejected';
-      submission.teacherRemarks = teacherRemarks || 'Please resubmit with clearer evidence.';
-      submission.verifiedBy = req.user.id;
-      submission.verifiedAt = new Date();
-      submission.pointsAwarded = 0;
-      await submission.save();
-      await notifySubmissionStatus({ submission, action: 'rejected', actorName: req.user.name });
-      affectedStudentIds.add(String(submission.studentId));
+      const updated = await Submission.findOneAndUpdate(
+        { _id: submission._id, status: 'Pending' },
+        {
+          $set: {
+            status: 'Rejected',
+            teacherRemarks: teacherRemarks || 'Please resubmit with clearer evidence.',
+            verifiedBy: req.user.id,
+            verifiedAt: new Date(),
+            pointsAwarded: 0,
+          },
+        },
+        { new: true }
+      );
+      if (!updated) continue;
+
+      await notifySubmissionStatus({ submission: updated, action: 'rejected', actorName: req.user.name });
+      affectedStudentIds.add(String(updated.studentId));
       rejected += 1;
     }
 
@@ -316,6 +356,333 @@ const getDashboardStats = async (req, res, next) => {
       rejected,
       totalStudents,
       totalPointsAwarded: totalPoints[0]?.total || 0
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const pearsonCorrelation = (xs, ys) => {
+  const n = Math.min(xs.length, ys.length);
+  if (n < 2) return 0;
+  const meanX = xs.reduce((a, b) => a + b, 0) / n;
+  const meanY = ys.reduce((a, b) => a + b, 0) / n;
+  let num = 0;
+  let denX = 0;
+  let denY = 0;
+  for (let i = 0; i < n; i += 1) {
+    const dx = xs[i] - meanX;
+    const dy = ys[i] - meanY;
+    num += dx * dy;
+    denX += dx * dx;
+    denY += dy * dy;
+  }
+  if (denX === 0 || denY === 0) return 0;
+  return Number((num / Math.sqrt(denX * denY)).toFixed(2));
+};
+
+const getAnalytics = async (req, res, next) => {
+  try {
+    const facultyStudentIds = await getFacultyStudentIds(req.user.id);
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 90, 7), 365);
+    const period = req.query.period === 'month' ? 'month' : 'week';
+    const since = new Date(Date.now() - days * 86400000);
+    const studentMatch = { studentId: { $in: facultyStudentIds } };
+
+    const unit = period === 'month' ? 'month' : 'week';
+    const format = period === 'month' ? '%Y-%m' : '%Y-%m-%d';
+
+    const trendRows = await Submission.aggregate([
+      { $match: { ...studentMatch, submittedAt: { $gte: since } } },
+      {
+        $group: {
+          _id: { $dateToString: { date: { $dateTrunc: { date: '$submittedAt', unit, timezone: 'UTC' } }, format, timezone: 'UTC' } },
+          submissions: { $sum: 1 },
+          approved: { $sum: { $cond: [{ $in: ['$status', ['FacultyApproved', 'HODApproved', 'Approved']] }, 1, 0] } },
+          rejected: { $sum: { $cond: [{ $in: ['$status', ['Rejected', 'HODRejected']] }, 1, 0] } },
+          points: { $sum: { $cond: [{ $in: ['$status', ['FacultyApproved', 'HODApproved', 'Approved']] }, '$pointsAwarded', 0] } },
+        }
+      },
+      { $sort: { _id: 1 } }
+    ]);
+
+    const trendMap = new Map(trendRows.map((row) => [row._id, row]));
+    const trends = [];
+    let cursor;
+    const now = new Date();
+    if (period === 'month') {
+      cursor = new Date(Date.UTC(since.getUTCFullYear(), since.getUTCMonth(), 1));
+    } else {
+      const dayOffset = (since.getUTCDay() + 6) % 7;
+      cursor = new Date(Date.UTC(since.getUTCFullYear(), since.getUTCMonth(), since.getUTCDate() - dayOffset));
+    }
+    while (cursor <= now) {
+      const key = cursor.toISOString().slice(0, period === 'month' ? 7 : 10);
+      const row = trendMap.get(key);
+      trends.push({
+        label: key,
+        submissions: row?.submissions || 0,
+        approved: row?.approved || 0,
+        rejected: row?.rejected || 0,
+        points: row?.points || 0,
+      });
+      if (period === 'month') {
+        cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+      } else {
+        cursor.setUTCDate(cursor.getUTCDate() + 7);
+      }
+    }
+
+    const verticals = await Submission.aggregate([
+      { $match: { ...studentMatch, status: { $in: ['FacultyApproved', 'HODApproved', 'Approved'] } } },
+      { $lookup: { from: 'activities', localField: 'activityId', foreignField: '_id', as: 'activity' } },
+      { $unwind: { path: '$activity', preserveNullAndEmptyArrays: true } },
+      {
+        $group: {
+          _id: { $ifNull: ['$activity.vertical', 'Uncategorised'] },
+          submissions: { $sum: 1 },
+          points: { $sum: '$pointsAwarded' }
+        }
+      },
+      { $project: { _id: 0, name: '$_id', submissions: 1, points: 1 } },
+      { $sort: { points: -1 } }
+    ]);
+
+    const activityTypes = await Submission.aggregate([
+      { $match: studentMatch },
+      {
+        $group: {
+          _id: { $ifNull: ['$activityType', 'Other'] },
+          count: { $sum: 1 }
+        }
+      },
+      { $project: { _id: 0, name: '$_id', count: 1 } },
+      { $sort: { count: -1 } },
+      { $limit: 8 }
+    ]);
+
+    const students = await User.find({ role: 'student', _id: { $in: facultyStudentIds } })
+      .select('name registerNumber regNo semesterPercentage attendancePercentage libraryUsage totalPoints approvedSubmissions semesterBatch section')
+      .lean();
+
+    const withMetrics = students.filter((s) => s.semesterPercentage > 0 || s.attendancePercentage > 0 || s.libraryUsage > 0);
+    const avg = (arr) => (arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(1)) : 0);
+    const academic = {
+      students: students.map((s) => ({
+        name: s.name,
+        registerNumber: s.registerNumber || s.regNo,
+        semesterPercentage: s.semesterPercentage || 0,
+        attendancePercentage: s.attendancePercentage || 0,
+        libraryUsage: s.libraryUsage || 0,
+        totalPoints: s.totalPoints || 0,
+      })),
+      avgSemesterPercentage: avg(withMetrics.map((s) => s.semesterPercentage)),
+      avgAttendancePercentage: avg(withMetrics.map((s) => s.attendancePercentage)),
+      avgLibraryUsage: avg(withMetrics.map((s) => s.libraryUsage)),
+      correlations: {
+        attendanceVsPoints: pearsonCorrelation(withMetrics.map((s) => s.attendancePercentage), withMetrics.map((s) => s.totalPoints)),
+        semesterVsPoints: pearsonCorrelation(withMetrics.map((s) => s.semesterPercentage), withMetrics.map((s) => s.totalPoints)),
+        libraryVsPoints: pearsonCorrelation(withMetrics.map((s) => s.libraryUsage), withMetrics.map((s) => s.totalPoints)),
+      },
+      atRisk: withMetrics.filter((s) => (s.attendancePercentage > 0 && s.attendancePercentage < 75) || (s.semesterPercentage > 0 && s.semesterPercentage < 60)).length,
+    };
+
+    const distributionBuckets = [
+      { label: '0-50', min: 0, max: 50 },
+      { label: '51-100', min: 51, max: 100 },
+      { label: '101-200', min: 101, max: 200 },
+      { label: '201-500', min: 201, max: 500 },
+      { label: '500+', min: 501, max: Infinity },
+    ];
+    const distribution = distributionBuckets.map((bucket) => ({
+      label: bucket.label,
+      count: students.filter((s) => s.totalPoints >= bucket.min && s.totalPoints <= bucket.max).length,
+    }));
+
+    const aiMatch = { ...studentMatch, 'aiReview.recommendation': { $exists: true, $ne: null } };
+    const [aiByRecommendation, aiSummary, aiFlags, aiOutcome] = await Promise.all([
+      Submission.aggregate([
+        { $match: aiMatch },
+        { $group: { _id: '$aiReview.recommendation', count: { $sum: 1 } } },
+        { $project: { _id: 0, name: '$_id', count: 1 } }
+      ]),
+      Submission.aggregate([
+        { $match: aiMatch },
+        { $group: { _id: null, avgConfidence: { $avg: '$aiReview.confidence' }, reviewed: { $sum: 1 } } }
+      ]),
+      Submission.aggregate([
+        { $match: aiMatch },
+        { $unwind: '$aiReview.flags' },
+        { $group: { _id: '$aiReview.flags', count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+        { $limit: 8 }
+      ]),
+      Submission.aggregate([
+        { $match: aiMatch },
+        {
+          $group: {
+            _id: null,
+            approveRecs: { $sum: { $cond: [{ $eq: ['$aiReview.recommendation', 'Approve'] }, 1, 0] } },
+            facultyAgreedWithApprove: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$aiReview.recommendation', 'Approve'] },
+                      { $in: ['$status', ['FacultyApproved', 'HODApproved', 'Approved']] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+          }
+        }
+      ]),
+    ]);
+
+    const aiReview = {
+      byRecommendation: aiByRecommendation,
+      reviewed: aiSummary[0]?.reviewed || 0,
+      avgConfidence: Math.round(aiSummary[0]?.avgConfidence || 0),
+      flags: aiFlags.map((f) => ({ name: f._id, count: f.count })),
+      acceptanceRate: aiOutcome[0]?.approveRecs
+        ? Number((((aiOutcome[0].facultyAgreedWithApprove / aiOutcome[0].approveRecs) * 100).toFixed(1)))
+        : 0,
+    };
+
+    const [workloadSummary, pendingAge] = await Promise.all([
+      Submission.aggregate([
+        {
+          $match: {
+            ...studentMatch,
+            verifiedAt: { $ne: null },
+            status: { $in: ['FacultyApproved', 'HODApproved', 'Approved', 'Rejected', 'HODRejected'] },
+          }
+        },
+        {
+          $group: {
+            _id: null,
+            avgTurnaroundMs: { $avg: { $subtract: ['$verifiedAt', '$submittedAt'] } },
+            approvedCount: { $sum: { $cond: [{ $in: ['$status', ['FacultyApproved', 'HODApproved', 'Approved']] }, 1, 0] } },
+          }
+        }
+      ]),
+      Submission.aggregate([
+        { $match: { ...studentMatch, status: 'Pending' } },
+        {
+          $group: {
+            _id: null,
+            count: { $sum: 1 },
+            avgAgeMs: { $avg: { $subtract: [new Date(), '$submittedAt'] } },
+            oldestMs: { $max: { $subtract: [new Date(), '$submittedAt'] } },
+          }
+        }
+      ]),
+    ]);
+
+    const workload = {
+      pendingCount: pendingAge[0]?.count || 0,
+      avgPendingAgeDays: Math.round((pendingAge[0]?.avgAgeMs || 0) / 86400000 * 10) / 10,
+      oldestPendingDays: Math.round((pendingAge[0]?.oldestMs || 0) / 86400000 * 10) / 10,
+      avgTurnaroundDays: Math.round((workloadSummary[0]?.avgTurnaroundMs || 0) / 86400000 * 10) / 10,
+      reviewedCount: workloadSummary[0]?.approvedCount || 0,
+    };
+
+    const pointsAwardedRows = await Submission.aggregate([
+      { $match: { ...studentMatch, status: { $in: ['FacultyApproved', 'HODApproved', 'Approved'] } } },
+      { $group: { _id: null, total: { $sum: '$pointsAwarded' } } }
+    ]);
+
+    return sendSuccess(res, 200, 'Faculty analytics fetched successfully', {
+      trends,
+      verticals,
+      activityTypes,
+      academic,
+      distribution,
+      aiReview,
+      workload,
+      totalPointsAwarded: pointsAwardedRows[0]?.total || 0,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getStudentVerticalPerformance = async (req, res, next) => {
+  try {
+    const facultyStudentIds = await getFacultyStudentIds(req.user.id);
+
+    const requestStudentId = req.query.studentId || '';
+    const targetStudentId = requestStudentId && facultyStudentIds.some((id) => id.toString() === requestStudentId.toString())
+      ? requestStudentId
+      : facultyStudentIds[0];
+
+    if (!targetStudentId) {
+      return sendSuccess(res, 200, 'Vertical performance fetched successfully', {
+        students: [],
+        student: null,
+        verticals: [],
+        summary: { totalEarned: 0, totalCompleted: 0, totalActivities: 0 },
+      });
+    }
+
+    const [students, selectedStudent, activities, submissions] = await Promise.all([
+      User.find({ _id: { $in: facultyStudentIds } }).select('name registerNumber regNo department').lean(),
+      User.findById(targetStudentId).select('name registerNumber regNo department').lean(),
+      Activity.find({}).select('activityName vertical maximumPoints').lean(),
+      Submission.find({ studentId: targetStudentId }).select('activityId status pointsAwarded suggestedPoints').lean(),
+    ]);
+
+    const approvedStatuses = new Set(['FacultyApproved', 'HODApproved', 'Approved']);
+    const subByActivity = new Map();
+    submissions.forEach((sub) => {
+      if (sub.activityId && !subByActivity.has(sub.activityId.toString())) {
+        subByActivity.set(sub.activityId.toString(), sub);
+      }
+    });
+
+    const verticalMap = new Map();
+    activities.forEach((activity) => {
+      const v = activity.vertical || 'Uncategorised';
+      if (!verticalMap.has(v)) verticalMap.set(v, []);
+      verticalMap.get(v).push(activity);
+    });
+
+    const verticals = [];
+    let totalEarned = 0;
+    let totalCompleted = 0;
+    let totalActivities = 0;
+
+    for (const [name, acts] of verticalMap.entries()) {
+      const byActivity = acts.map((activity) => {
+        const sub = subByActivity.get(activity._id.toString());
+        const completed = !!sub && approvedStatuses.has(sub.status);
+        return {
+          name: activity.activityName,
+          maximumPoints: activity.maximumPoints || 0,
+          pointsEarned: completed ? (sub.pointsAwarded || 0) : 0,
+          completed,
+        };
+      });
+
+      const completedActivities = byActivity.filter((a) => a.completed).length;
+      const pointsEarned = byActivity.reduce((sum, a) => sum + a.pointsEarned, 0);
+      totalEarned += pointsEarned;
+      totalCompleted += completedActivities;
+      totalActivities += byActivity.length;
+
+      verticals.push({ name, totalActivities: byActivity.length, completedActivities, pointsEarned, activities: byActivity });
+    }
+
+    verticals.sort((a, b) => a.name.localeCompare(b.name));
+
+    return sendSuccess(res, 200, 'Vertical performance fetched successfully', {
+      students,
+      student: selectedStudent,
+      verticals,
+      summary: { totalEarned, totalCompleted, totalActivities },
     });
   } catch (error) {
     next(error);
@@ -779,15 +1146,24 @@ const autoApproveByAi = async (req, res, next) => {
           const calculated = calculateSubmissionScore(activity, submission);
           const safePoints = Math.min(Number(review.suggestedPoints || calculated.suggestedPoints || 0), Number(activity.maximumPoints || 0));
 
-          submission.status = 'FacultyApproved';
-          submission.suggestedPoints = calculated.suggestedPoints;
-          submission.pointsAwarded = safePoints;
-          submission.teacherRemarks = `Auto-approved by AI (${review.provider || 'rule-engine'}) — ${review.reasoning || 'Confidence: ' + review.confidence + '%'}`;
-          submission.verifiedBy = req.user.id;
-          submission.verifiedAt = new Date();
-          await submission.save();
-          await notifySubmissionStatus({ submission, action: 'faculty-approved', actorName: 'AI Auto-Approve' });
-          affectedStudentIds.add(String(submission.studentId));
+          const updated = await Submission.findOneAndUpdate(
+            { _id: submission._id, status: 'Pending' },
+            {
+              $set: {
+                status: 'FacultyApproved',
+                suggestedPoints: calculated.suggestedPoints,
+                pointsAwarded: safePoints,
+                teacherRemarks: `Auto-approved by AI (${review.provider || 'rule-engine'}) — ${review.reasoning || 'Confidence: ' + review.confidence + '%'}`,
+                verifiedBy: req.user.id,
+                verifiedAt: new Date(),
+              },
+            },
+            { new: true }
+          );
+          if (!updated) { skipped += 1; continue; }
+
+          await notifySubmissionStatus({ submission: updated, action: 'faculty-approved', actorName: 'AI Auto-Approve' });
+          affectedStudentIds.add(String(updated.studentId));
           approved += 1;
           results.push({ id: submissionId, status: 'approved', points: safePoints });
         } else {
@@ -990,6 +1366,6 @@ const deleteNotifications = async (req, res, next) => {
 
 module.exports = { getPendingSubmissions, exportSubmissions, 
 getSubmissionDetails, approveSubmission, rejectSubmission, bulkApproveSubmissions, bulkRejectSubmissions, 
-getDashboardStats, runAiReview, applyAiReview, getAcademicMetricsRegNos, downloadAcademicMetricsTemplate, downloadAcademicMetricsCsvTemplate, 
+getDashboardStats, getAnalytics, runAiReview, applyAiReview, getAcademicMetricsRegNos, downloadAcademicMetricsTemplate, downloadAcademicMetricsCsvTemplate, 
 bulkUploadAcademicMetrics, getScoreboard, generatePdfReport, autoApproveByAi, getStudentAcademicRecords, 
-updateAcademicRecord, deleteAcademicRecord, getNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, deleteNotifications };
+updateAcademicRecord, deleteAcademicRecord, getNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, deleteNotifications, getStudentVerticalPerformance };

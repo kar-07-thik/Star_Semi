@@ -8,6 +8,7 @@ const FILTERS = ['All', 'Pending', 'FacultyApproved', 'Approved', 'Rejected', 'H
 
 export default function StudentSubmissionsPage({ submissions, openUpload, openEvidence }) {
   const [filter, setFilter] = useState('All')
+  const [reviewing, setReviewing] = useState(null)
   const [appealing, setAppealing] = useState(null)
   const [appealReason, setAppealReason] = useState('')
   const [toast, setToast] = useState('')
@@ -67,7 +68,6 @@ export default function StudentSubmissionsPage({ submissions, openUpload, openEv
                   <th className="px-5 py-3 text-left font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-slate-400">Submitted</th>
                   <th className="px-5 py-3 text-left font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-slate-400">Status</th>
                   <th className="px-5 py-3 text-left font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-slate-400">Points</th>
-                  <th className="px-5 py-3 text-left font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-slate-400">Review</th>
                   <th className="px-5 py-3 text-right font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-slate-400">Actions</th>
                 </tr>
               </thead>
@@ -87,9 +87,9 @@ export default function StudentSubmissionsPage({ submissions, openUpload, openEv
                       <td className="tabular px-5 py-4 text-slate-500">{new Date(submission.submittedAt).toLocaleDateString()}</td>
                       <td className="px-5 py-4"><StatusBadge status={submission.status} /></td>
                       <td className="tabular px-5 py-4 text-slate-500">{points === '—' ? points : `${points} pts`}</td>
-                      <td className="px-5 py-4 text-slate-500 max-w-[220px]">{submission.teacherRemarks || '—'}</td>
                       <td className="px-5 py-4">
                         <div className="flex flex-wrap justify-end gap-2">
+                          <Button size="sm" variant="outline" onClick={() => setReviewing(submission)}>Review</Button>
                           {['Rejected', 'HODRejected'].includes(submission.status) && !submission.appeal?.status && (
                             <Button size="sm" variant="outline" onClick={() => setAppealing(submission)}>Appeal</Button>
                           )}
@@ -103,9 +103,6 @@ export default function StudentSubmissionsPage({ submissions, openUpload, openEv
                               category: 'cert',
                               vertical: submission.activityId?.vertical || submission.vertical || '',
                             })}>Re-upload</Button>
-                          )}
-                          {submission.certificateFile?.fileName && (
-                            <Button size="sm" variant="ghost" onClick={() => openEvidence(submission._id)}>View evidence</Button>
                           )}
                         </div>
                       </td>
@@ -145,6 +142,101 @@ export default function StudentSubmissionsPage({ submissions, openUpload, openEv
         <Field label="Reason for appeal" hint="Visible to your faculty and HOD.">
           <Textarea value={appealReason} onChange={(e) => setAppealReason(e.target.value)} rows={4} placeholder="Describe why the rejection should be reconsidered…" />
         </Field>
+      </Modal>
+
+      <Modal
+        open={!!reviewing}
+        onClose={() => setReviewing(null)}
+        title={`Review — ${reviewing?.activityId?.activityName || reviewing?.activityName || 'Activity'}`}
+        footer={
+          <Button variant="ghost" onClick={() => setReviewing(null)}>Close</Button>
+        }
+      >
+        {reviewing && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <StatusBadge status={reviewing.status} />
+                <span className="tabular font-mono text-xs text-slate-400">Submitted {new Date(reviewing.submittedAt).toLocaleDateString()}</span>
+              </div>
+              <span className="tabular font-mono text-sm font-semibold text-ink">{reviewing.pointsAwarded ?? reviewing.suggestedPoints ?? 0} pts</span>
+            </div>
+
+            {reviewing.description && <p className="text-sm text-slate-500">{reviewing.description}</p>}
+
+            <div>
+              <h4 className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-500">Evidence</h4>
+              <div className="mt-2 space-y-1.5 text-sm text-slate-600">
+                {reviewing.activityType && <p>Type: {reviewing.activityType}</p>}
+                {reviewing.visitType && <p>Visit: {reviewing.visitType}</p>}
+                {reviewing.selectedLevel && <p>Level: {reviewing.selectedLevel}</p>}
+                {reviewing.durationWeeks && <p>Duration: {reviewing.durationWeeks}</p>}
+                {(reviewing.projectUrl || reviewing.proofUrl) && (
+                  <p className="truncate">
+                    URL:{' '}
+                    <a href={reviewing.projectUrl || reviewing.proofUrl} target="_blank" rel="noreferrer" className="text-brand-500 underline">
+                      {reviewing.projectUrl || reviewing.proofUrl}
+                    </a>
+                  </p>
+                )}
+                {reviewing.certificateFile?.fileName ? (
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-rule bg-paper px-3 py-2">
+                    <span className="truncate text-xs text-slate-500">{reviewing.certificateFile.fileName}</span>
+                    <Button size="sm" variant="ghost" onClick={() => openEvidence(reviewing._id)}>View evidence</Button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">No file evidence uploaded.</p>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <h4 className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-500">Review</h4>
+              <div className="mt-2 space-y-1.5 text-sm text-slate-600">
+                <p>Suggested points: {reviewing.suggestedPoints ?? 0}</p>
+                <p>Points awarded: {reviewing.pointsAwarded ?? 0}</p>
+                {reviewing.teacherRemarks && <p className="text-slate-500">Faculty remark: {reviewing.teacherRemarks}</p>}
+                {reviewing.hodRemarks && <p className="text-slate-500">HOD remark: {reviewing.hodRemarks}</p>}
+                {reviewing.verifiedAt && (
+                  <p className="font-mono text-xs text-slate-400">Reviewed {new Date(reviewing.verifiedAt).toLocaleDateString()}</p>
+                )}
+                {!reviewing.teacherRemarks && !reviewing.hodRemarks && <p className="text-xs text-slate-400">No review comments yet.</p>}
+              </div>
+            </div>
+
+            <div>
+              <h4 className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-500">Actions</h4>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {['Rejected', 'HODRejected'].includes(reviewing.status) && !reviewing.appeal?.status && (
+                  <Button size="sm" variant="outline" onClick={() => { setAppealing(reviewing); setReviewing(null) }}>Appeal</Button>
+                )}
+                {['Rejected', 'HODRejected'].includes(reviewing.status) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      openUpload({
+                        id: reviewing.activityId?._id || reviewing.activityId,
+                        name: reviewing.activityId?.activityName || reviewing.activityName || 'Activity',
+                        description: reviewing.description || 'Upload supporting evidence',
+                        maxPoints: reviewing.activityId?.maximumPoints || 0,
+                        deadline: '',
+                        category: 'cert',
+                        vertical: reviewing.activityId?.vertical || reviewing.vertical || '',
+                      })
+                      setReviewing(null)
+                    }}
+                  >
+                    Re-upload
+                  </Button>
+                )}
+                {reviewing.certificateFile?.fileName && (
+                  <Button size="sm" variant="ghost" onClick={() => openEvidence(reviewing._id)}>View evidence</Button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   )

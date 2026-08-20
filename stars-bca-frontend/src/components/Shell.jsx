@@ -22,7 +22,6 @@ const NAV = {
     { to: '/student/tasks', label: 'STAR Tasks', icon: '\u2605' },
     { to: '/student/submissions', label: 'My Submissions', icon: '\u2713' },
     { to: '/student/leaderboard', label: 'Leaderboard', icon: '\u25C8' },
-    { to: '/student/points-ledger', label: 'Points Ledger', icon: '\u25C8' },
     { to: '/student/notifications', label: 'Notifications', icon: '\u26A0' },
   ],
   faculty: [
@@ -49,7 +48,7 @@ const NAV = {
 
 const ROLE_LABEL = { student: 'Student', faculty: 'Faculty', principal: 'Principal', hod: 'HOD' }
 
-export default function Shell({ role, userName, department, children, profileTrigger = null, badges = {} }) {
+export default function Shell({ role, userName, _department, children, profileTrigger = null, badges = {} }) {
   const navigate = useNavigate()
   const location = useLocation()
   const links = NAV[role] || []
@@ -137,11 +136,6 @@ export default function Shell({ role, userName, department, children, profileTri
           </div>
 
           <div className="hidden items-center gap-4 md:flex">
-            {department && (
-              <span className="hidden border border-rule px-3 py-1 font-mono text-[11px] uppercase tracking-[0.12em] text-slate-500 sm:inline-flex">
-                {department}
-              </span>
-            )}
             {profileTrigger ? (
               <div className="flex items-center gap-2">
                 {avatar}

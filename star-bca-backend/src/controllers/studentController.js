@@ -216,11 +216,19 @@ const submitActivity = async (req, res, next) => {
 
     const calculated = calculateSubmissionScore(activity, submissionPayload);
 
-    const submission = await Submission.create({
-      ...submissionPayload,
-      suggestedPoints: calculated.suggestedPoints,
-      pointsAwarded: 0,
-    });
+    let submission;
+    try {
+      submission = await Submission.create({
+        ...submissionPayload,
+        suggestedPoints: calculated.suggestedPoints,
+        pointsAwarded: 0,
+      });
+    } catch (error) {
+      if (error.code === 11000) {
+        return sendError(res, 400, 'A submission for this activity already exists');
+      }
+      throw error;
+    }
 
     reviewSubmission(submission._id).catch((error) => console.error('[AI] auto review failed:', error.message));
 

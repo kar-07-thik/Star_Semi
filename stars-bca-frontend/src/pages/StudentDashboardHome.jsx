@@ -33,11 +33,45 @@ function normalizeVerticalKey(value = '') {
   return null
 }
 
+function activityStatus(activity) {
+  if (activity.status === 'Completed') return { label: 'Completed', badge: 'bg-leaf-100 text-leaf-700' }
+  if (activity.status === 'Pending') return { label: 'Pending', badge: 'bg-amber-50 text-amber-700' }
+  if (activity.status === 'Rejected' || activity.status === 'HODRejected') return { label: 'Rejected', badge: 'bg-rose-50 text-rose-600' }
+  return { label: 'Not submitted', badge: 'bg-slate-100 text-slate-500' }
+}
+
+function ActivityCard({ activity }) {
+  const { label, badge } = activityStatus(activity)
+  return (
+    <li className="rounded-md border border-rule bg-paper p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-ink">{activity.name}</p>
+          {activity.description && <p className="mt-0.5 line-clamp-2 text-xs text-slate-400">{activity.description}</p>}
+          {activity.deadline && (
+            <p className="mt-1 font-mono text-[11px] text-slate-400">Due {new Date(activity.deadline).toLocaleDateString()}</p>
+          )}
+        </div>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.12em] ${badge}`}>
+          {label}
+        </span>
+      </div>
+      <div className="mt-3 flex items-center justify-between text-xs">
+        <span className="text-slate-500">Max {activity.maxPoints} pts</span>
+        {activity.status === 'Completed' && (
+          <span className="tabular font-mono font-semibold text-leaf-700">{activity.points} pts earned</span>
+        )}
+      </div>
+    </li>
+  )
+}
+
 export default function StudentDashboardHome({ student, points, completed, pendingTasks, pendingReview, submissions, recent, activities = [] }) {
   const percent = Math.min(100, Math.round((points / 500) * 100))
   const [streak, setStreak] = useState(0)
   const [downloading, setDownloading] = useState(false)
   const [toast, setToast] = useState('')
+  const [selectedVerticalKey, setSelectedVerticalKey] = useState('all')
 
   useEffect(() => {
     getStudentLeaderboard()
@@ -84,6 +118,7 @@ export default function StudentDashboardHome({ student, points, completed, pendi
       const participation = totalActivities > 0 ? Math.round((completedCount / totalActivities) * 100) : 0
 
       return {
+        key: vertical.key,
         name: vertical.label,
         completed: completedCount,
         points: approvedPoints,
@@ -113,10 +148,63 @@ export default function StudentDashboardHome({ student, points, completed, pendi
   }, [verticalAnalytics])
 
   const chartData = verticalAnalytics.map((item) => ({
+    key: item.key,
     name: item.name.replace('Vertical ', '').split(' - ')[0],
     completed: item.completed,
     points: item.points,
     participation: item.participation,
+  }))
+
+  const filteredChartData = selectedVerticalKey === 'all'
+    ? chartData
+    : chartData.filter((item) => item.key === selectedVerticalKey)
+
+  const selectedVerticalData = selectedVerticalKey === 'all'
+    ? null
+    : verticalAnalytics.find((item) => item.key === selectedVerticalKey)
+
+  const panelRows = selectedVerticalData
+    ? [
+        ['Selected Vertical', selectedVerticalData.name, `${selectedVerticalData.completed} completed · ${selectedVerticalData.points} pts`],
+        ['Activities Completed', `${selectedVerticalData.completed} of ${selectedVerticalData.totalActivities}`, `${selectedVerticalData.totalActivities} total in vertical`],
+        ['Participation', `${selectedVerticalData.participation}%`, 'in this vertical'],
+      ]
+    : [
+        ['Most Active Vertical', summaryStats.mostActive?.name || '—', `${summaryStats.mostActive?.completed || 0} activities · ${summaryStats.mostActive?.points || 0} pts`],
+        ['Least Active Vertical', summaryStats.leastActive?.name || '—', `${summaryStats.leastActive?.completed || 0} activities · ${summaryStats.leastActive?.points || 0} pts`],
+        ['Participation', `${summaryStats.participated} of ${DEFAULT_VERTICALS.length}`, `${summaryStats.remaining} remaining · ${summaryStats.overallParticipation}% overall`],
+      ]
+
+  const enrichedActivities = useMemo(() => {
+    const EARNED_STATUSES = ['FacultyApproved', 'HODApproved', 'Approved']
+    return activities.map((activity, index) => {
+      const activityId = activity._id || activity.activityId || activity.activityName
+      const submission = submissions.find((sub) => {
+        const subActivityId = sub.activityId?._id || sub.activityId
+        return subActivityId && activityId && subActivityId.toString() === activityId.toString()
+      })
+      const earned = submission && EARNED_STATUSES.includes(submission.status)
+      return {
+        id: activity._id || activity.activityId || `${activity.activityName}-${index}`,
+        key: normalizeVerticalKey(activity.vertical),
+        name: activity.activityName || 'Unnamed activity',
+        description: activity.description || '',
+        deadline: activity.deadline || '',
+        maxPoints: activity.maximumPoints || 0,
+        status: earned ? 'Completed' : submission ? submission.status : 'Not submitted',
+        points: earned ? Number(submission.pointsAwarded ?? submission.suggestedPoints ?? 0) : 0,
+      }
+    })
+  }, [activities, submissions])
+
+  const selectedVerticalActivities = selectedVerticalKey === 'all'
+    ? []
+    : enrichedActivities.filter((activity) => activity.key === selectedVerticalKey)
+
+  const verticalActivityChartData = selectedVerticalActivities.map((activity) => ({
+    name: activity.name,
+    points: activity.points,
+    completed: activity.status === 'Completed' ? 1 : 0,
   }))
 
   return (
@@ -161,38 +249,72 @@ export default function StudentDashboardHome({ student, points, completed, pendi
         <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
           <div>
             <h2 className="font-display text-lg font-semibold tracking-tight text-ink">STAR Vertical Performance</h2>
-            <p className="mt-1 text-sm text-slate-400">Participation across all 10 STAR Framework Verticals, from live activity data.</p>
+            <p className="mt-1 text-sm text-slate-400">
+              {selectedVerticalData
+                ? `Live activity data for ${selectedVerticalData.name}.`
+                : 'Participation across all 10 STAR Framework Verticals, from live activity data.'}
+            </p>
           </div>
+          <select
+            value={selectedVerticalKey}
+            onChange={(e) => setSelectedVerticalKey(e.target.value)}
+            className="rounded-md border border-rule bg-card px-3 py-1.5 text-xs font-medium text-ink focus-ring focus:border-brand-400"
+            aria-label="Filter vertical"
+          >
+            <option value="all">All Verticals</option>
+            {DEFAULT_VERTICALS.map((vertical) => (
+              <option key={vertical.key} value={vertical.key}>{vertical.label}</option>
+            ))}
+          </select>
         </div>
         <div className="mt-6 grid gap-8 xl:grid-cols-[1.65fr_0.9fr]">
           <div className="h-80 w-full rounded-md border border-rule bg-paper p-4">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData} barGap={8}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" vertical={false} />
-                <XAxis dataKey="name" tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  formatter={(value, name) => [value, name === 'completed' ? 'Completed Activities' : name === 'points' ? 'Points Earned' : 'Participation %']}
-                  contentStyle={{ borderRadius: 8, border: '1px solid var(--color-rule)', background: 'var(--color-card)' }}
-                />
-                <Legend />
-                <Bar dataKey="completed" radius={[3, 3, 0, 0]} fill="var(--color-brand-500)">
-                  {chartData.map((entry, index) => (
-                    <Cell key={`${entry.name}-${index}`} fill={entry.completed > 0 ? 'var(--color-brand-500)' : 'var(--color-slate-300)'} />
-                  ))}
-                </Bar>
-                <Bar dataKey="points" radius={[3, 3, 0, 0]} fill="var(--color-leaf-500)" />
-              </BarChart>
+              {selectedVerticalKey === 'all' ? (
+                <BarChart data={filteredChartData} barGap={8}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" vertical={false} />
+                  <XAxis dataKey="name" tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    formatter={(value, name) => [value, name === 'completed' ? 'Completed Activities' : name === 'points' ? 'Points Earned' : 'Participation %']}
+                    contentStyle={{ borderRadius: 8, border: '1px solid var(--color-rule)', background: 'var(--color-card)' }}
+                  />
+                  <Legend />
+                  <Bar dataKey="completed" radius={[3, 3, 0, 0]} fill="var(--color-brand-500)">
+                    {filteredChartData.map((entry, index) => (
+                      <Cell key={`${entry.name}-${index}`} fill={entry.completed > 0 ? 'var(--color-brand-500)' : 'var(--color-slate-300)'} />
+                    ))}
+                  </Bar>
+                  <Bar dataKey="points" radius={[3, 3, 0, 0]} fill="var(--color-leaf-500)" />
+                </BarChart>
+              ) : (
+                <BarChart data={verticalActivityChartData} layout="vertical" margin={{ left: 8, right: 24 }} barCategoryGap={8}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" horizontal={false} />
+                  <XAxis type="number" allowDecimals={false} tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis type="category" dataKey="name" width={230} tick={{ fill: 'var(--color-slate-500)', fontSize: 10 }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    formatter={(value, name) => [value, name === 'completed' ? 'Completed' : 'Points Earned']}
+                    contentStyle={{ borderRadius: 8, border: '1px solid var(--color-rule)', background: 'var(--color-card)' }}
+                  />
+                  <Legend />
+                  <Bar dataKey="points" name="Points Earned" radius={[0, 3, 3, 0]}>
+                    {verticalActivityChartData.map((entry, index) => (
+                      <Cell key={`${entry.name}-${index}`} fill={entry.points > 0 ? 'var(--color-leaf-500)' : 'var(--color-slate-300)'} />
+                    ))}
+                  </Bar>
+                  <Bar dataKey="completed" name="Completed" radius={[0, 3, 3, 0]}>
+                    {verticalActivityChartData.map((entry, index) => (
+                      <Cell key={`completed-${entry.name}-${index}`} fill={entry.completed > 0 ? 'var(--color-brand-500)' : 'var(--color-slate-200)'} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              )}
             </ResponsiveContainer>
           </div>
 
           <div className="xl:border-l xl:border-rule xl:pl-8">
             <dl>
-              {[
-                ['Most Active Vertical', summaryStats.mostActive?.name || '—', `${summaryStats.mostActive?.completed || 0} activities · ${summaryStats.mostActive?.points || 0} pts`],
-                ['Least Active Vertical', summaryStats.leastActive?.name || '—', `${summaryStats.leastActive?.completed || 0} activities · ${summaryStats.leastActive?.points || 0} pts`],
-                ['Participation', `${summaryStats.participated} of ${DEFAULT_VERTICALS.length}`, `${summaryStats.remaining} remaining · ${summaryStats.overallParticipation}% overall`],
-              ].map(([label, value, sub]) => (
+              {panelRows.map(([label, value, sub]) => (
                 <div key={label} className="border-t border-rule py-3">
                   <dt className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-400">{label}</dt>
                   <dd className="mt-1 font-display text-lg font-semibold text-ink">{value}</dd>
@@ -202,6 +324,26 @@ export default function StudentDashboardHome({ student, points, completed, pendi
             </dl>
           </div>
         </div>
+
+        {selectedVerticalData && (
+          <div className="mt-6 border-t border-rule pt-5">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-500">Activities in this vertical</h3>
+              <span className="font-mono text-xs text-slate-400">{selectedVerticalActivities.length} activities</span>
+            </div>
+            {selectedVerticalActivities.length > 0 ? (
+              <ul className="mt-3 grid gap-3 md:grid-cols-2">
+                {selectedVerticalActivities.map((activity) => (
+                  <ActivityCard key={activity.id} activity={activity} />
+                ))}
+              </ul>
+            ) : (
+              <div className="mt-3">
+                <EmptyState icon="·" title="No activities in this vertical" description="No STAR activities are available for this vertical yet." />
+              </div>
+            )}
+          </div>
+        )}
       </Card>
 
       {/* Performance summary + recent activity */}

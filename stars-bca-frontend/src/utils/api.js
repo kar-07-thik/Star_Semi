@@ -186,6 +186,15 @@ export async function getTeacherDashboard() {
   return request('/api/teacher/dashboard')
 }
 
+export async function getTeacherAnalytics(days = 90, period = 'week') {
+  return request(`/api/teacher/analytics?days=${days}&period=${period}`)
+}
+
+export async function getStudentVerticalPerformance(studentId = '') {
+  const query = studentId ? `?studentId=${encodeURIComponent(studentId)}` : ''
+  return request(`/api/teacher/vertical-performance${query}`)
+}
+
 export async function approveSubmission(id, pointsAwarded, teacherRemarks) {
   return request(`/api/teacher/submission/${id}/approve`, {
     method: 'PUT',

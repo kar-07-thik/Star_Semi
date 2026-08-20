@@ -1,8 +1,109 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Modal, Button, Field, Input } from '../components/UI.jsx'
 import { updateStudentProfile, getStudentProfile } from '../utils/api.js'
 
 /* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
+
+const EARNED_STATUSES = ['FacultyApproved', 'HODApproved', 'Approved']
+const POINTS_TARGET = 500
+const MILESTONES = [0, 100, 200, 300, 400, 500]
+
+const VERTICAL_LABELS = {
+  academic: 'Academic Performance',
+  innovation: 'Innovation & Research',
+  leadership: 'Leadership & Governance',
+  community: 'Community Engagement',
+  culture: 'Cultural & Sports',
+  professional: 'Professional Development',
+  entrepreneurship: 'Entrepreneurship',
+  global: 'Global Exposure',
+  social: 'Social Responsibility',
+  digital: 'Digital Skills',
+}
+
+function normalizeVerticalKey(value = '') {
+  const text = String(value || '').toLowerCase()
+  if (text.includes('academic')) return 'academic'
+  if (text.includes('innovation') || text.includes('research')) return 'innovation'
+  if (text.includes('leadership') || text.includes('governance')) return 'leadership'
+  if (text.includes('community') || text.includes('engagement')) return 'community'
+  if (text.includes('culture') || text.includes('sports')) return 'culture'
+  if (text.includes('professional') || text.includes('development')) return 'professional'
+  if (text.includes('entrepreneur')) return 'entrepreneurship'
+  if (text.includes('global') || text.includes('international')) return 'global'
+  if (text.includes('social') || text.includes('responsibility')) return 'social'
+  if (text.includes('digital') || text.includes('technology')) return 'digital'
+  return null
+}
+
+function StarTrack({ points, initial }) {
+  const target = Math.min(100, Math.max(0, ((Number(points) || 0) / POINTS_TARGET) * 100))
+  const [pct, setPct] = useState(0)
+
+  useEffect(() => {
+    const timer = setTimeout(() => setPct(target), 120)
+    return () => clearTimeout(timer)
+  }, [target])
+
+  return (
+    <div className="px-5 pb-2 pt-5">
+      <div className="relative">
+        <div className="h-1.5 w-full rounded-full bg-slate-200/80">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-brand-400 to-leaf-500 transition-all duration-700 ease-out"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        {MILESTONES.map((m) => (
+          <span
+            key={m}
+            className="absolute -top-[2px] h-2.5 w-px bg-slate-300"
+            style={{ left: `${(m / POINTS_TARGET) * 100}%` }}
+          />
+        ))}
+        <div
+          className="absolute -top-6 -translate-x-1/2 transition-all duration-700 ease-out"
+          style={{ left: `${pct}%` }}
+        >
+          <div className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-leaf-200 bg-ink font-display text-xs font-semibold text-paper shadow-md">
+            {initial}
+          </div>
+        </div>
+      </div>
+      <div className="mt-5 flex justify-between">
+        {MILESTONES.map((m) => (
+          <span key={m} className="font-mono text-[10px] text-slate-400">{m}</span>
+        ))}
+      </div>
+      <div className="mt-3 flex items-baseline justify-center gap-2">
+        <span className="tabular font-mono text-xl font-semibold text-ink">{Number(points) || 0}</span>
+        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">of {POINTS_TARGET} STAR points</span>
+      </div>
+    </div>
+  )
+}
+
+function VerticalBars({ data }) {
+  const max = Math.max(1, ...data.map((d) => d.value))
+  if (data.length === 0) {
+    return <p className="text-sm text-slate-400">No approved points yet — track your verticals as they grow.</p>
+  }
+  return (
+    <div className="space-y-3">
+      {data.map((item) => (
+        <div key={item.key}>
+          <div className="mb-1 flex items-center justify-between gap-3 text-xs">
+            <span className="truncate text-slate-500">{VERTICAL_LABELS[item.key] || item.key}</span>
+            <span className="tabular shrink-0 font-mono font-medium text-ink">{item.value} pts · {item.count}</span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-slate-100">
+            <div className="h-full rounded-full bg-brand-500 transition-all duration-700" style={{ width: `${(item.value / max) * 100}%` }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 function DefinitionList({ items }) {
   return (
@@ -17,7 +118,7 @@ function DefinitionList({ items }) {
   )
 }
 
-export default function StudentProfileModal({ student, points, onProfileUpdate }) {
+export default function StudentProfileModal({ student, points, submissions = [], onProfileUpdate }) {
   const [profileData, setProfileData] = useState(student)
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [editForm, setEditForm] = useState({ name: '', department: '', school: '', section: '', semesterBatch: '', phoneNumber: '', dob: '' })
@@ -38,6 +139,22 @@ export default function StudentProfileModal({ student, points, onProfileUpdate }
     })
     setValidationErrors({})
   }, [student])
+
+  const verticalAnalytics = useMemo(() => {
+    const sums = new Map()
+    const counts = new Map()
+    for (const sub of submissions || []) {
+      if (!EARNED_STATUSES.includes(sub.status)) continue
+      const verticalName = sub.activityId?.vertical || sub.vertical || 'General'
+      const key = normalizeVerticalKey(verticalName) || verticalName
+      const pts = Number(sub.pointsAwarded) || 0
+      sums.set(key, (sums.get(key) || 0) + pts)
+      counts.set(key, (counts.get(key) || 0) + 1)
+    }
+    return [...sums.entries()]
+      .map(([key, value]) => ({ key, value, count: counts.get(key) || 0 }))
+      .sort((a, b) => b.value - a.value)
+  }, [submissions])
 
   const statusLabel = profileData?.status === 'Inactive' || profileData?.isActive === false ? 'Inactive' : 'Active'
   const statusTone = statusLabel === 'Active' ? 'bg-leaf-100 text-leaf-600 border-leaf-300/50' : 'bg-amber-100 text-amber-700 border-amber-200'
@@ -190,6 +307,29 @@ export default function StudentProfileModal({ student, points, onProfileUpdate }
                   { label: 'HOD', value: profileData.hod },
                 ]}
               />
+            </div>
+          </section>
+
+          <section>
+            <div className="flex items-center justify-between">
+              <h4 className="font-display text-base font-semibold tracking-tight text-ink">STAR Analytics</h4>
+              <div className="flex items-center gap-4">
+                <div className="text-right">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Tracked</p>
+                  <p className="tabular font-mono text-lg font-semibold text-leaf-600">{points}</p>
+                </div>
+                <div className="text-right">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-400">Verticals</p>
+                  <p className="tabular font-mono text-lg font-semibold text-ink">{verticalAnalytics.length}</p>
+                </div>
+              </div>
+            </div>
+            <div className="mt-3 rounded-md border border-rule bg-paper">
+              <StarTrack points={points} initial={profileData.name?.[0] || 'S'} />
+            </div>
+            <div className="mt-3 rounded-md border border-rule bg-paper p-4">
+              <p className="mb-3 font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-slate-400">Points by vertical</p>
+              <VerticalBars data={verticalAnalytics} />
             </div>
           </section>
         </div>

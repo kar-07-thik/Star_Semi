@@ -80,7 +80,6 @@ const approveSubmission = async (req, res, next) => {
     const { pointsAwarded, hodRemarks } = req.body;
     const submission = await Submission.findById(req.params.id);
     if (!submission) return sendError(res, 404, 'Submission not found');
-    if (submission.status !== 'FacultyApproved') return sendError(res, 400, 'Only faculty-approved submissions can be HOD-approved');
 
     const activity = await Activity.findById(submission.activityId);
     const safePoints = Number(pointsAwarded ?? submission.suggestedPoints ?? submission.pointsAwarded ?? 0);
@@ -88,23 +87,33 @@ const approveSubmission = async (req, res, next) => {
       return sendError(res, 400, 'Points cannot exceed maximum for this activity');
     }
 
-    submission.status = 'Approved';
-    submission.pointsAwarded = safePoints;
-    submission.hodRemarks = hodRemarks || '';
-    submission.hodVerifiedBy = req.user.id;
-    submission.hodVerifiedAt = new Date();
-    await submission.save();
-    await syncStudentPoints(submission.studentId);
+    const updated = await Submission.findOneAndUpdate(
+      { _id: req.params.id, status: 'FacultyApproved' },
+      {
+        $set: {
+          status: 'Approved',
+          pointsAwarded: safePoints,
+          hodRemarks: hodRemarks || '',
+          hodVerifiedBy: req.user.id,
+          hodVerifiedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (!updated) return sendError(res, 400, 'Only faculty-approved submissions can be HOD-approved');
+
+    await syncStudentPoints(updated.studentId);
 
     await logAudit(req, {
       action: 'Submission approved by HOD',
       entityType: 'Submission',
-      entityId: submission._id,
+      entityId: updated._id,
       details: { activity: activity?.activityName || '', pointsAwarded: safePoints },
     });
-    await notifySubmissionStatus({ submission, action: 'hod-approved', actorName: req.user.name });
+    await notifySubmissionStatus({ submission: updated, action: 'hod-approved', actorName: req.user.name });
 
-    return sendSuccess(res, 200, 'Submission approved by HOD', sanitizeSubmission(submission));
+    return sendSuccess(res, 200, 'Submission approved by HOD', sanitizeSubmission(updated));
   } catch (error) {
     next(error);
   }
@@ -115,25 +124,34 @@ const rejectSubmission = async (req, res, next) => {
     const { hodRemarks } = req.body;
     const submission = await Submission.findById(req.params.id);
     if (!submission) return sendError(res, 404, 'Submission not found');
-    if (submission.status !== 'FacultyApproved') return sendError(res, 400, 'Only faculty-approved submissions can be rejected by HOD');
 
-    submission.status = 'HODRejected';
-    submission.hodRemarks = hodRemarks || 'Rejected by HOD — please resubmit with proper evidence';
-    submission.pointsAwarded = 0;
-    submission.hodVerifiedBy = req.user.id;
-    submission.hodVerifiedAt = new Date();
-    await submission.save();
-    await syncStudentPoints(submission.studentId);
+    const updated = await Submission.findOneAndUpdate(
+      { _id: req.params.id, status: 'FacultyApproved' },
+      {
+        $set: {
+          status: 'HODRejected',
+          hodRemarks: hodRemarks || 'Rejected by HOD — please resubmit with proper evidence',
+          pointsAwarded: 0,
+          hodVerifiedBy: req.user.id,
+          hodVerifiedAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+
+    if (!updated) return sendError(res, 400, 'Only faculty-approved submissions can be rejected by HOD');
+
+    await syncStudentPoints(updated.studentId);
 
     await logAudit(req, {
       action: 'Submission rejected by HOD',
       entityType: 'Submission',
-      entityId: submission._id,
-      details: { hodRemarks: submission.hodRemarks },
+      entityId: updated._id,
+      details: { hodRemarks: updated.hodRemarks },
     });
-    await notifySubmissionStatus({ submission, action: 'hod-rejected', actorName: req.user.name });
+    await notifySubmissionStatus({ submission: updated, action: 'hod-rejected', actorName: req.user.name });
 
-    return sendSuccess(res, 200, 'Submission rejected by HOD', sanitizeSubmission(submission));
+    return sendSuccess(res, 200, 'Submission rejected by HOD', sanitizeSubmission(updated));
   } catch (error) {
     next(error);
   }
@@ -153,21 +171,29 @@ const bulkApproveSubmissions = async (req, res, next) => {
     let approved = 0;
     const affectedStudentIds = new Set();
     for (const submission of submissions) {
-      if (submission.status !== 'FacultyApproved') continue;
       if (!studentIds.includes(submission.studentId?.toString?.())) continue;
 
       const activity = await Activity.findById(submission.activityId);
       const safePoints = Number(pointsAwarded ?? submission.suggestedPoints ?? submission.pointsAwarded ?? 0);
       if (activity && safePoints > activity.maximumPoints) continue;
 
-      submission.status = 'Approved';
-      submission.pointsAwarded = safePoints;
-      submission.hodRemarks = hodRemarks || '';
-      submission.hodVerifiedBy = req.user.id;
-      submission.hodVerifiedAt = new Date();
-      await submission.save();
-      await notifySubmissionStatus({ submission, action: 'hod-approved', actorName: req.user.name });
-      affectedStudentIds.add(String(submission.studentId));
+      const updated = await Submission.findOneAndUpdate(
+        { _id: submission._id, status: 'FacultyApproved' },
+        {
+          $set: {
+            status: 'Approved',
+            pointsAwarded: safePoints,
+            hodRemarks: hodRemarks || '',
+            hodVerifiedBy: req.user.id,
+            hodVerifiedAt: new Date(),
+          },
+        },
+        { new: true }
+      );
+      if (!updated) continue;
+
+      await notifySubmissionStatus({ submission: updated, action: 'hod-approved', actorName: req.user.name });
+      affectedStudentIds.add(String(updated.studentId));
       approved += 1;
     }
 
@@ -200,17 +226,25 @@ const bulkRejectSubmissions = async (req, res, next) => {
     let rejected = 0;
     const affectedStudentIds = new Set();
     for (const submission of submissions) {
-      if (submission.status !== 'FacultyApproved') continue;
       if (!studentIds.includes(submission.studentId?.toString?.())) continue;
 
-      submission.status = 'HODRejected';
-      submission.hodRemarks = hodRemarks || 'Rejected by HOD — please resubmit with proper evidence';
-      submission.pointsAwarded = 0;
-      submission.hodVerifiedBy = req.user.id;
-      submission.hodVerifiedAt = new Date();
-      await submission.save();
-      await notifySubmissionStatus({ submission, action: 'hod-rejected', actorName: req.user.name });
-      affectedStudentIds.add(String(submission.studentId));
+      const updated = await Submission.findOneAndUpdate(
+        { _id: submission._id, status: 'FacultyApproved' },
+        {
+          $set: {
+            status: 'HODRejected',
+            hodRemarks: hodRemarks || 'Rejected by HOD — please resubmit with proper evidence',
+            pointsAwarded: 0,
+            hodVerifiedBy: req.user.id,
+            hodVerifiedAt: new Date(),
+          },
+        },
+        { new: true }
+      );
+      if (!updated) continue;
+
+      await notifySubmissionStatus({ submission: updated, action: 'hod-rejected', actorName: req.user.name });
+      affectedStudentIds.add(String(updated.studentId));
       rejected += 1;
     }
 

@@ -1,7 +1,7 @@
 const express = require('express');
 const authMiddleware = require('../middleware/authMiddleware');
 const allowRoles = require('../middleware/roleMiddleware');
-const { getPendingSubmissions, exportSubmissions, getSubmissionDetails, approveSubmission, rejectSubmission, bulkApproveSubmissions, bulkRejectSubmissions, getDashboardStats, runAiReview, applyAiReview, getAcademicMetricsRegNos, downloadAcademicMetricsTemplate, downloadAcademicMetricsCsvTemplate, bulkUploadAcademicMetrics, getScoreboard, generatePdfReport, autoApproveByAi, getStudentAcademicRecords, updateAcademicRecord, deleteAcademicRecord, getNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, deleteNotifications } = require('../controllers/teacherController');
+const { getPendingSubmissions, exportSubmissions, getSubmissionDetails, approveSubmission, rejectSubmission, bulkApproveSubmissions, bulkRejectSubmissions, getDashboardStats, getAnalytics, runAiReview, applyAiReview, getAcademicMetricsRegNos, downloadAcademicMetricsTemplate, downloadAcademicMetricsCsvTemplate, bulkUploadAcademicMetrics, getScoreboard, generatePdfReport, autoApproveByAi, getStudentAcademicRecords, updateAcademicRecord, deleteAcademicRecord, getNotifications, markNotificationRead, markAllNotificationsRead, deleteNotification, deleteNotifications, getStudentVerticalPerformance } = require('../controllers/teacherController');
 
 const router = express.Router();
 
@@ -18,6 +18,8 @@ router.put('/submission/:id/reject', rejectSubmission);
 router.post('/submission/:id/ai-review', runAiReview);
 router.post('/submission/:id/ai-apply', applyAiReview);
 router.get('/dashboard', getDashboardStats);
+router.get('/analytics', getAnalytics);
+router.get('/vertical-performance', getStudentVerticalPerformance);
 router.get('/academic-metrics/reg-nos', getAcademicMetricsRegNos);
 router.get('/academic-metrics/template', downloadAcademicMetricsTemplate);
 router.get('/academic-metrics/template-csv', downloadAcademicMetricsCsvTemplate);

@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell, Legend } from 'recharts'
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell, LabelList } from 'recharts'
 import Shell from '../components/Shell.jsx'
 import { StatCard, StatusBadge, Modal, Button, PageHeader, Card, Toast, EmptyState, Field, Input, Textarea, Select, ConfirmDialog } from '../components/UI.jsx'
-import { getTeacherDashboard, getTeacherSubmissions, approveSubmission, rejectSubmission, getSubmissionFileBlob, runAiReview, applyAiReview, bulkApproveSubmissions, bulkRejectSubmissions, exportTeacherSubmissions, downloadPdfReport, autoApproveByAi, getScoreboard, getTeacherNotifications } from '../utils/api.js'
+import { getTeacherDashboard, getTeacherSubmissions, approveSubmission, rejectSubmission, getSubmissionFileBlob, runAiReview, applyAiReview, bulkApproveSubmissions, bulkRejectSubmissions, exportTeacherSubmissions, downloadPdfReport, autoApproveByAi, getScoreboard, getTeacherNotifications, getTeacherAnalytics } from '../utils/api.js'
 import ScoreboardPage from './ScoreboardPage.jsx'
 import BulkAcademicMetricsUpload from './BulkAcademicMetricsUpload.jsx'
 import FacultyNotificationsPage from './FacultyNotificationsPage.jsx'
@@ -55,7 +55,613 @@ const STATUS_TABS = [
   { key: 'Rejected', label: 'Rejected' },
 ]
 
-function FacultyHomePage({ reviewsOnly = false }) {
+const FACULTY_VERTICALS = [
+  'Vertical 1 - Academic Performance',
+  'Vertical 2 - Innovation & Research',
+  'Vertical 3 - Leadership & Governance',
+  'Vertical 4 - Community Engagement',
+  'Vertical 5 - Cultural & Sports',
+  'Vertical 6 - Professional Development',
+  'Vertical 7 - Entrepreneurship',
+  'Vertical 8 - Global Exposure',
+  'Vertical 9 - Social Responsibility',
+  'Vertical 10 - Digital Skills',
+]
+
+function formatVerticalName(name) {
+  if (!name) return name
+  const match = String(name).match(/^V(\d+)\s*[-–—]\s*(.+)$/)
+  return match ? `Vertical ${match[1]} - ${match[2]}` : String(name)
+}
+
+function ChartFrame({ title, subtitle, children }) {
+  return (
+    <Card className="p-5">
+      <h3 className="font-display text-base font-semibold text-ink">{title}</h3>
+      {subtitle && <p className="mt-0.5 text-xs text-slate-400">{subtitle}</p>}
+      <div className="mt-4 h-56 w-full rounded-md border border-rule bg-paper p-3">{children}</div>
+    </Card>
+  )
+}
+
+const CHART_TICK = { fill: 'var(--color-slate-400)', fontSize: 11 }
+const CHART_TOOLTIP_STYLE = { borderRadius: 8, border: '1px solid var(--color-rule)', background: 'var(--color-card)', color: 'var(--color-ink)' }
+
+function VerticalTick({ x, y, payload }) {
+  const label = payload?.value || ''
+  const display = label.length > 44 ? `${label.slice(0, 44).trimEnd()}…` : label
+  return (
+    <text x={x} y={y} dy={3} textAnchor="end" fill="var(--color-slate-600)" fontSize={10}>
+      {display}
+    </text>
+  )
+}
+
+function VerticalChart({ data }) {
+  const [selectedVertical, setSelectedVertical] = useState('all')
+
+  const verticalOptions = useMemo(() => {
+    const seen = new Set()
+    const options = []
+    const present = data.map((entry) => entry.name)
+    for (const name of [...present, ...FACULTY_VERTICALS]) {
+      if (!seen.has(name)) {
+        seen.add(name)
+        options.push({ value: name, label: formatVerticalName(name) })
+      }
+    }
+    return options
+  }, [data])
+
+  const chartData = useMemo(() => {
+    const base = selectedVertical === 'all'
+      ? data.slice(0, 8)
+      : data.filter((entry) => entry.name === selectedVertical)
+    return base.map((entry) => ({ ...entry, displayName: formatVerticalName(entry.name) }))
+  }, [data, selectedVertical])
+
+  const axisWidth = useMemo(() => {
+    const longest = chartData.reduce((max, entry) => Math.max(max, (entry.displayName || '').length), 0)
+    return Math.min(250, Math.max(150, longest * 6.2 + 18))
+  }, [chartData])
+
+  return (
+    <ChartFrame
+      title="Points by vertical"
+      subtitle={selectedVertical === 'all' ? 'Approved STAR points per activity vertical.' : `Approved STAR points for ${formatVerticalName(selectedVertical)}.`}
+    >
+      <div className="mb-3 flex items-center justify-end">
+        <select
+          value={selectedVertical}
+          onChange={(e) => setSelectedVertical(e.target.value)}
+          className="rounded-md border border-rule bg-card px-3 py-1.5 text-xs font-medium text-ink focus-ring focus:border-brand-400"
+          aria-label="Filter vertical"
+        >
+          <option value="all">All Verticals</option>
+          {verticalOptions.map((opt) => (
+            <option key={opt.value} value={opt.value}>{opt.label}</option>
+          ))}
+        </select>
+      </div>
+      <div className="h-64 w-full rounded-md border border-rule bg-paper p-3">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={chartData} layout="vertical" margin={{ left: 0, right: 34 }} barCategoryGap="32%" maxBarSize={22}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" horizontal={false} />
+            <XAxis type="number" allowDecimals={false} tick={CHART_TICK} axisLine={false} tickLine={false} />
+            <YAxis
+              type="category"
+              dataKey="displayName"
+              width={axisWidth}
+              interval={0}
+              tick={<VerticalTick />}
+              tickLine={false}
+              axisLine={false}
+            />
+            <Tooltip cursor={{ fill: 'var(--color-paper)' }} contentStyle={CHART_TOOLTIP_STYLE} />
+            <Bar dataKey="points" name="STAR Points" radius={[0, 4, 4, 0]}>
+              {chartData.map((entry, index) => (
+                <Cell key={`${entry.name}-${index}`} fill={index === 0 ? 'var(--color-amber-500)' : 'var(--color-brand-500)'} />
+              ))}
+              <LabelList dataKey="points" position="right" style={{ fill: 'var(--color-slate-500)', fontSize: 11 }} />
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+    </ChartFrame>
+  )
+}
+
+function AiInsights({ ai }) {
+  const recData = (ai?.byRecommendation || []).map((item) => ({
+    name: item.name || 'Review',
+    count: item.count || 0,
+    fill: item.name === 'Approve' ? 'var(--color-leaf-500)' : item.name === 'Reject' ? 'var(--color-rose-500)' : 'var(--color-amber-500)',
+  }))
+  return (
+    <Card className="p-5">
+      <h3 className="font-display text-base font-semibold text-ink">AI Review Insights</h3>
+      <p className="mt-0.5 text-xs text-slate-400">How the AI evidence reviewer is performing.</p>
+      <div className="mt-4 grid grid-cols-3 gap-3">
+        <div className="rounded-md border border-rule bg-paper p-3">
+          <p className="tabular font-display text-2xl font-semibold text-ink">{ai?.reviewed || 0}</p>
+          <p className="mt-0.5 text-[11px] uppercase tracking-[0.14em] text-slate-400">Reviewed</p>
+        </div>
+        <div className="rounded-md border border-rule bg-paper p-3">
+          <p className="tabular font-display text-2xl font-semibold text-ink">{ai?.avgConfidence || 0}%</p>
+          <p className="mt-0.5 text-[11px] uppercase tracking-[0.14em] text-slate-400">Avg confidence</p>
+        </div>
+        <div className="rounded-md border border-rule bg-paper p-3">
+          <p className="tabular font-display text-2xl font-semibold text-ink">{ai?.acceptanceRate || 0}%</p>
+          <p className="mt-0.5 text-[11px] uppercase tracking-[0.14em] text-slate-400">Faculty matches AI</p>
+        </div>
+      </div>
+      <div className="mt-4 h-44 w-full rounded-md border border-rule bg-paper p-3">
+        <ResponsiveContainer width="100%" height="100%">
+          <BarChart data={recData} barCategoryGap={16}>
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" vertical={false} />
+            <XAxis dataKey="name" tick={CHART_TICK} axisLine={false} tickLine={false} />
+            <YAxis allowDecimals={false} tick={CHART_TICK} axisLine={false} tickLine={false} />
+            <Tooltip cursor={{ fill: 'var(--color-paper)' }} contentStyle={CHART_TOOLTIP_STYLE} />
+            <Bar dataKey="count" name="Submissions" radius={[4, 4, 0, 0]}>
+              {recData.map((entry, index) => (
+                <Cell key={`${entry.name}-${index}`} fill={entry.fill} />
+              ))}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      {ai?.flags?.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {ai.flags.map((flag) => (
+            <span key={flag.name} className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-700">
+              {flag.name} · {flag.count}
+            </span>
+          ))}
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function BatchPreview({ selectedSubmissions, onApprove, onReject, onClose }) {
+  const [remarks, setRemarks] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  if (!selectedSubmissions || selectedSubmissions.length === 0) return null
+
+  return (
+    <Modal
+      open={true}
+      onClose={onClose}
+      title={`Batch Preview (${selectedSubmissions.length} submissions)`}
+      footer={
+        <>
+          <Button
+            variant="danger"
+            onClick={() => onReject(selectedSubmissions, remarks)}
+            loading={loading}
+          >
+            Reject All
+          </Button>
+          <Button
+            variant="success"
+            onClick={() => onApprove(selectedSubmissions, remarks)}
+            loading={loading}
+          >
+            Approve All
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="rounded-md border border-rule bg-paper p-4">
+          <p className="text-sm text-slate-600 mb-2">Preview submissions for batch processing:</p>
+          <div className="space-y-2 max-h-64 overflow-auto">
+            {selectedSubmissions.slice(0, 5).map((sub) => (
+              <div key={sub._id} className="flex items-center justify-between text-sm">
+                <div>
+                  <p className="font-medium text-ink truncate">{sub.activityId?.activityName}</p>
+                  <p className="text-xs text-slate-500">{sub.studentId?.name} - {sub.pointsAwarded || sub.suggestedPoints} SP</p>
+                </div>
+                <StatusBadge status={sub.status} />
+              </div>
+            ))}
+            {selectedSubmissions.length > 5 && (
+              <p className="text-xs text-slate-400 text-center">...and {selectedSubmissions.length - 5} more</p>
+            )}
+          </div>
+        </div>
+
+        <Field label="Remarks (for all)">
+          <Textarea
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            rows={3}
+            placeholder="Add feedback for all selected submissions..."
+          />
+        </Field>
+      </div>
+    </Modal>
+  )
+}
+
+function QuickStudentView({ student, onClose }) {
+  if (!student) return null
+
+  return (
+    <Modal
+      open={true}
+      onClose={onClose}
+      title={`Student Profile: ${student.name}`}
+      footer={
+        <Button variant="outline" onClick={onClose}>Close</Button>
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between rounded-md border border-rule bg-paper p-3">
+              <span className="text-sm text-slate-500">Register No.</span>
+              <span className="font-medium text-ink">{student.registerNumber}</span>
+            </div>
+            <div className="flex items-center justify-between rounded-md border border-rule bg-paper p-3">
+              <span className="text-sm text-slate-500">Department</span>
+              <span className="font-medium text-ink">{student.department}</span>
+            </div>
+            <div className="flex items-center justify-between rounded-md border border-rule bg-paper p-3">
+              <span className="text-sm text-slate-500">Total Points</span>
+              <span className="font-medium text-ink">{student.totalPoints} SP</span>
+            </div>
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between rounded-md border border-rule bg-paper p-3">
+              <span className="text-sm text-slate-500">Submitted Activities</span>
+              <span className="font-medium text-ink">{student.activitiesCount}</span>
+            </div>
+            <div className="flex items-center justify-between rounded-md border border-rule bg-paper p-3">
+              <span className="text-sm text-slate-500">Last Activity</span>
+              <span className="font-medium text-ink">{student.lastActivity || 'N/A'}</span>
+            </div>
+            <div className="flex items-center justify-between rounded-md border border-rule bg-paper p-3">
+              <span className="text-sm text-slate-500">Avg Score</span>
+              <span className="font-medium text-ink">{student.avgScore}%</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="rounded-md border border-rule bg-paper p-4">
+          <h4 className="text-sm font-medium text-ink mb-2">Recent Activities</h4>
+          <div className="space-y-2 max-h-48 overflow-auto">
+            {student.recentActivities?.slice(0, 5).map((activity) => (
+              <div key={activity._id} className="flex items-center justify-between text-sm">
+                <div>
+                  <p className="font-medium text-ink truncate">{activity.activityId?.activityName}</p>
+                  <p className="text-xs text-slate-500">{activity.submittedOn}</p>
+                </div>
+                <div className="text-right">
+                  <StatusBadge status={activity.status} />
+                  <p className="text-xs text-slate-500 mt-0.5">{activity.pointsAwarded || activity.suggestedPoints} SP</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+function TemplateRemarks({ onApply }) {
+  const templates = [
+    { id: 'template1', text: 'Excellent work! Your evidence clearly demonstrates mastery of the required competencies.', category: 'Positive' },
+    { id: 'template2', text: 'Good effort. Please provide additional evidence or clarification to strengthen this submission.', category: 'Neutral' },
+    { id: 'template3', text: 'Your work shows potential but needs improvement. Consider revisiting the activity guidelines.', category: 'Improvement' },
+    { id: 'template4', text: 'Well-structured submission with clear evidence of learning outcomes.', category: 'Positive' },
+    { id: 'template5', text: 'The submission meets basic requirements. Further enhancement opportunities available.', category: 'Neutral' },
+  ]
+
+  return (
+    <Card className="p-4">
+      <h3 className="font-display text-sm font-semibold text-ink mb-3">Quick Remark Templates</h3>
+      <div className="space-y-2">
+        {templates.map((template) => (
+          <button
+            key={template.id}
+            onClick={() => onApply(template.text)}
+            className="w-full text-left p-3 rounded-md border border-rule hover:bg-brand-50/50 transition-colors"
+          >
+            <div className="flex items-center justify-between mb-1">
+              <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                template.category === 'Positive' ? 'bg-leaf-100 text-leaf-700' :
+                template.category === 'Improvement' ? 'bg-amber-100 text-amber-700' :
+                'bg-slate-100 text-slate-600'
+              }`}>{template.category}</span>
+            </div>
+            <p className="text-xs text-slate-600 line-clamp-2">{template.text}</p>
+          </button>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+function ComplianceChecker({ submissions, onCheck }) {
+  const [results, setResults] = useState(null)
+  const [loading, setLoading] = useState(false)
+
+  const checkCompliance = async () => {
+    setLoading(true)
+    try {
+      const compliantCount = submissions.filter(sub => sub.isCompliant).length
+      const result = {
+        total: submissions.length,
+        compliant: compliantCount,
+        nonCompliant: submissions.length - compliantCount,
+        issues: submissions.filter(sub => !sub.isCompliant).slice(0, 5)
+      }
+      setResults(result)
+      if (onCheck) onCheck(result)
+    } catch (error) {
+      console.error('Compliance check failed:', error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <Card className="p-4">
+      <h3 className="font-display text-sm font-semibold text-ink mb-3">Compliance Checker</h3>
+      <p className="text-xs text-slate-500 mb-3">Check if selected submissions meet all requirements.</p>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={checkCompliance}
+        loading={loading}
+        disabled={submissions.length === 0}
+      >
+        Check Compliance ({submissions.length} selected)
+      </Button>
+
+      {results && (
+        <div className="mt-4 space-y-3">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="text-center p-2 rounded-md bg-slate-50">
+              <p className="text-lg font-semibold text-slate-600">{results.total}</p>
+              <p className="text-xs text-slate-500">Total</p>
+            </div>
+            <div className="text-center p-2 rounded-md bg-leaf-50">
+              <p className="text-lg font-semibold text-leaf-600">{results.compliant}</p>
+              <p className="text-xs text-slate-500">Compliant</p>
+            </div>
+            <div className="text-center p-2 rounded-md bg-rose-50">
+              <p className="text-lg font-semibold text-rose-600">{results.nonCompliant}</p>
+              <p className="text-xs text-slate-500">Issues</p>
+            </div>
+          </div>
+          {results.issues.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-slate-600">Issues found:</p>
+              {results.issues.map((issue, idx) => (
+                <div key={idx} className="flex items-center justify-between text-xs rounded-md border border-rose-200 bg-rose-50 p-2">
+                  <span className="text-rose-700 truncate">{issue.studentId?.name} - {issue.activityId?.activityName}</span>
+                  <span className="text-rose-600 ml-2">-{issue.missingPoints} SP</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function QualityMetrics({ data }) {
+  const metrics = useMemo(() => {
+    if (!data || data.length === 0) return null
+
+    const approved = data.filter(sub => sub.status === 'FacultyApproved').length
+    const rejected = data.filter(sub => sub.status === 'Rejected').length
+    const avgScore = data.reduce((sum, sub) => sum + (sub.pointsAwarded || sub.suggestedPoints || 0), 0) / data.length
+    const consistency = ((approved / data.length) * 100).toFixed(1)
+
+    return {
+      approvalRate: consistency,
+      avgScore: avgScore.toFixed(1),
+      totalSubmissions: data.length,
+      avgReviewTime: '2.3d', // Would come from backend
+      accuracyScore: '94%', // Would come from backend
+    }
+  }, [data])
+
+  if (!metrics) return null
+
+  return (
+    <Card className="p-4">
+      <h3 className="font-display text-sm font-semibold text-ink mb-3">Quality Metrics</h3>
+      <p className="text-xs text-slate-500 mb-3">Performance indicators for faculty review quality.</p>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-md border border-rule bg-paper p-3">
+          <p className="text-xs text-slate-500 mb-1">Approval Rate</p>
+          <p className="text-lg font-semibold text-ink">{metrics.approvalRate}%</p>
+        </div>
+        <div className="rounded-md border border-rule bg-paper p-3">
+          <p className="text-xs text-slate-500 mb-1">Avg Score</p>
+          <p className="text-lg font-semibold text-ink">{metrics.avgScore} SP</p>
+        </div>
+        <div className="rounded-md border border-rule bg-paper p-3">
+          <p className="text-xs text-slate-500 mb-1">Total Submissions</p>
+          <p className="text-lg font-semibold text-ink">{metrics.totalSubmissions}</p>
+        </div>
+        <div className="rounded-md border border-rule bg-paper p-3">
+          <p className="text-xs text-slate-500 mb-1">Avg Review Time</p>
+          <p className="text-lg font-semibold text-ink">{metrics.avgReviewTime}</p>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+function AnalyticsSection({ analytics, loading, period, days, onPeriodChange, onDaysChange }) {
+  if (loading && !analytics) {
+    return (
+      <Card className="p-6 mb-8">
+        <p className="text-sm text-slate-400 animate-pulse">Loading analytics…</p>
+      </Card>
+    )
+  }
+  return (
+    <div className="mb-8 space-y-6">
+      <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
+        <div>
+          <h2 className="font-display text-lg font-semibold tracking-tight text-ink">Analytics</h2>
+          <p className="mt-1 text-sm text-slate-400">Review workload, student engagement, and department numbers at a glance.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <select
+            value={period}
+            onChange={(e) => onPeriodChange(e.target.value)}
+            className="rounded-md border border-rule bg-card px-3 py-1.5 text-xs font-medium text-ink focus-ring focus:border-brand-400"
+            aria-label="Trend period"
+          >
+            <option value="week">Weekly</option>
+            <option value="month">Monthly</option>
+          </select>
+          <select
+            value={days}
+            onChange={(e) => onDaysChange(Number(e.target.value))}
+            className="rounded-md border border-rule bg-card px-3 py-1.5 text-xs font-medium text-ink focus-ring focus:border-brand-400"
+            aria-label="Trend range"
+          >
+            <option value={30}>30 days</option>
+            <option value={90}>90 days</option>
+            <option value={180}>6 months</option>
+            <option value={365}>12 months</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <VerticalChart data={analytics?.verticals || []} />
+        <AiInsights ai={analytics?.aiReview} />
+        <QualityMetrics data={analytics?.submissions} />
+      </div>
+    </div>
+  )
+}
+
+function studentInitials(name) {
+  return (name || '?')
+    .split(/\s+/)
+    .map((w) => w[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase()
+}
+
+const MEDAL_STYLES = [
+  {
+    ring: 'ring-amber-400/50',
+    badge: 'bg-amber-100 text-amber-700',
+    grad: 'from-amber-50 via-yellow-50 to-orange-50',
+    text: 'text-amber-600',
+  },
+  {
+    ring: 'ring-slate-300/50',
+    badge: 'bg-slate-200 text-slate-600',
+    grad: 'from-slate-50 to-slate-100',
+    text: 'text-slate-500',
+  },
+  {
+    ring: 'ring-orange-300/50',
+    badge: 'bg-orange-100 text-orange-700',
+    grad: 'from-orange-50 to-amber-50',
+    text: 'text-orange-600',
+  },
+]
+
+function TopStudentsPanel({ students }) {
+  const podium = students.slice(0, 3)
+  const rest = students.slice(3)
+  const maxPoints = Math.max(1, ...students.map((s) => s.totalPoints || 0))
+
+  if (students.length === 0) {
+    return (
+      <Card className="p-5">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="font-display text-lg font-semibold text-ink">Top Students</h2>
+          <span className="text-xs text-slate-400">Ranked by approved STAR points</span>
+        </div>
+        <EmptyState
+          icon="🏆"
+          title="No data yet"
+          description="Top students will appear here once submissions are approved."
+        />
+      </Card>
+    )
+  }
+
+  return (
+    <Card className="p-5">
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="font-display text-lg font-semibold text-ink">Top Students</h2>
+        <span className="text-xs text-slate-400">Ranked by approved STAR points</span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-3">
+        {podium.map((student, index) => {
+          const medal = MEDAL_STYLES[index] || MEDAL_STYLES[0]
+          const rank = student.rank || index + 1
+          const pct = Math.max(4, ((student.totalPoints || 0) / maxPoints) * 100)
+          return (
+            <div
+              key={student._id}
+              className={`relative overflow-hidden rounded-2xl border border-rule bg-gradient-to-b ${medal.grad} p-4 text-center ring-4 ${medal.ring}`}
+            >
+              <div className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full ${medal.badge} font-display text-sm font-bold ${medal.text}`}>
+                {rank}
+              </div>
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-ink font-display text-base font-bold text-paper shadow-soft">
+                {studentInitials(student.name)}
+              </div>
+              <p className="mt-2 truncate text-sm font-semibold text-ink">{student.name}</p>
+              <p className="truncate text-[11px] text-slate-500">{student.registerNumber || student.regNo || ''}</p>
+              <div className="mt-2">
+                <span className="font-mono text-lg font-bold text-ink">{student.totalPoints || 0}</span>
+                <span className="text-[11px] text-slate-500"> SP</span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-brand-600 to-brand-400 transition-[width] duration-500"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {rest.length > 0 && (
+        <div className="mt-4 space-y-2">
+          {rest.map((student) => (
+            <div key={student._id} className="flex items-center gap-3 rounded-lg border border-rule/60 bg-paper px-3 py-2.5">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-50 font-mono text-xs font-semibold text-brand-600">
+                {student.rank || 4}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-ink">{student.name}</p>
+                <p className="truncate text-xs text-slate-400">{student.registerNumber || student.regNo || ''}</p>
+              </div>
+              <span className="font-mono text-sm font-semibold text-ink">{student.totalPoints || 0} SP</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function FacultyHomePage({ reviewsOnly = false, notificationsUnread = 0, onNotificationsUnreadChange = () => {} }) {
   const [submissions, setSubmissions] = useState([])
   const [stats, setStats] = useState({ pending: 0, approved: 0, rejected: 0, totalStudents: 0, totalPointsAwarded: 0 })
   const [reviewing, setReviewing] = useState(null)
@@ -76,7 +682,15 @@ function FacultyHomePage({ reviewsOnly = false }) {
   const [autoApproveConfirm, setAutoApproveConfirm] = useState(false)
   const [generatingPdf, setGeneratingPdf] = useState(false)
   const [topStudents, setTopStudents] = useState([])
-  const [notificationsUnread, setNotificationsUnread] = useState(0)
+  const [analytics, setAnalytics] = useState(null)
+  const [analyticsLoading, setAnalyticsLoading] = useState(false)
+  const [analyticsPeriod, setAnalyticsPeriod] = useState('week')
+  const [analyticsDays, setAnalyticsDays] = useState(90)
+  const [batchPreview, setBatchPreview] = useState([])
+  const [showStudentProfile, setShowStudentProfile] = useState(null)
+  const [templateRemarks, setTemplateRemarks] = useState('')
+  const [complianceResults, setComplianceResults] = useState(null)
+  const [predictiveData, setPredictiveData] = useState(null)
 
   const currentUser = React.useMemo(() => {
     try { return JSON.parse(localStorage.getItem('stars_user') || '{}') } catch { return {} }
@@ -92,9 +706,9 @@ function FacultyHomePage({ reviewsOnly = false }) {
     setStats(dashboardRes.data)
     setTopStudents(scoreboardRes.data?.topStudents || [])
     getTeacherNotifications(1, 1)
-      .then((res) => setNotificationsUnread(res.data?.unread || 0))
+      .then((res) => onNotificationsUnreadChange(res.data?.unread || 0))
       .catch(() => {})
-  }, [statusFilter])
+  }, [statusFilter, onNotificationsUnreadChange])
 
   useEffect(() => {
     let active = true
@@ -103,6 +717,22 @@ function FacultyHomePage({ reviewsOnly = false }) {
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [statusFilter, loadCurrent])
+
+  const loadAnalytics = useCallback(async (period, days) => {
+    setAnalyticsLoading(true)
+    try {
+      const res = await getTeacherAnalytics(days, period)
+      setAnalytics(res.data)
+    } catch (error) {
+      setToast({ message: error.message || 'Unable to load analytics', tone: 'error' })
+    } finally {
+      setAnalyticsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadAnalytics(analyticsPeriod, analyticsDays)
+  }, [loadAnalytics, analyticsPeriod, analyticsDays])
 
   const groupedSubmissions = useMemo(() => {
     const groups = []
@@ -129,13 +759,6 @@ function FacultyHomePage({ reviewsOnly = false }) {
 
     return groups
   }, [submissions])
-
-  const analyticsData = useMemo(() => [
-    { name: 'Pending Reviews', value: stats.pending, fill: 'var(--color-amber-500)' },
-    { name: 'Approved Tasks', value: stats.approved, fill: 'var(--color-leaf-500)' },
-    { name: 'Rejected Tasks', value: stats.rejected, fill: 'var(--color-rose-500)' },
-    { name: 'Total Students', value: stats.totalStudents, fill: 'var(--color-brand-500)' },
-  ], [stats])
 
   function toggleStudent(studentKey) {
     setExpandedStudents((prev) => (
@@ -248,6 +871,11 @@ function FacultyHomePage({ reviewsOnly = false }) {
     if (!reviewing) return
     const id = reviewing._id
 
+    if (reviewing.status !== 'Pending') {
+      setToast({ message: 'This submission is already reviewed — it is awaiting HOD verification.', tone: 'warning' })
+      return
+    }
+
     try {
       if (status === 'Approved') {
         await approveSubmission(id, Number(score) || 0, remarks)
@@ -335,42 +963,23 @@ function FacultyHomePage({ reviewsOnly = false }) {
 
       {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+      <div className="grid grid-cols-1 gap-4 mb-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard label="Pending Reviews" value={stats.pending} sub="Awaiting your action" accent="amber" />
         <StatCard label="Approved Tasks" value={stats.approved} sub="This term" accent="leaf" />
         <StatCard label="Rejected Tasks" value={stats.rejected} sub="Needs resubmission" accent="rose" />
         <StatCard label="Total Students" value={stats.totalStudents} sub="Registered learners" accent="brand" />
+        <StatCard label="Points Awarded" value={stats.totalPointsAwarded} sub="Total SP this term" accent="amber" />
       </div>
 
-      {!reviewsOnly && (
-        <Card className="p-6 mb-8">
-          <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
-            <div>
-              <h2 className="font-display text-lg font-semibold tracking-tight text-ink">Analytics</h2>
-              <p className="mt-1 text-sm text-slate-400">Review workload and department numbers at a glance.</p>
-            </div>
-          </div>
-          <div className="mt-5 h-72 w-full rounded-md border border-rule bg-paper p-4">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={analyticsData} barGap={12}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--color-rule)" vertical={false} />
-                <XAxis dataKey="name" tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis allowDecimals={false} tick={{ fill: 'var(--color-slate-400)', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  cursor={{ fill: 'var(--color-paper)' }}
-                  contentStyle={{ borderRadius: 8, border: '1px solid var(--color-rule)', background: 'var(--color-card)' }}
-                />
-                <Legend />
-                <Bar dataKey="value" name="Count" radius={[4, 4, 0, 0]}>
-                  {analyticsData.map((entry, index) => (
-                    <Cell key={`${entry.name}-${index}`} fill={entry.fill} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Card>
-      )}
+      {!reviewsOnly && <AnalyticsSection
+        analytics={analytics}
+        loading={analyticsLoading}
+        period={analyticsPeriod}
+        days={analyticsDays}
+        onPeriodChange={setAnalyticsPeriod}
+        onDaysChange={setAnalyticsDays}
+      />
+      }
 
       {reviewsOnly && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -553,41 +1162,8 @@ function FacultyHomePage({ reviewsOnly = false }) {
         </div>
 
         <div>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-display text-lg font-semibold text-ink">Top Students</h2>
-            <span className="text-xs text-slate-400">Ranked by approved STAR points</span>
-          </div>
-          {topStudents.length > 0 ? (
-            <Card className="p-5">
-              <div className="space-y-3">
-                {topStudents.map((student, index) => (
-                  <div key={student._id} className="flex items-center gap-3">
-                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full font-display text-sm font-semibold ${
-                      index === 0 ? 'bg-amber-100 text-amber-700' : index === 1 ? 'bg-slate-200 text-slate-600' : index === 2 ? 'bg-orange-100 text-orange-700' : 'bg-brand-50 text-brand-600'
-                    }`}>
-                      #{student.rank || index + 1}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-ink">{student.name}</p>
-                      <p className="truncate text-xs text-slate-400">{student.registerNumber || student.regNo || ''}</p>
-                    </div>
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 font-mono text-sm font-semibold text-brand-600">
-                      {student.totalPoints || 0} SP
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </Card>
-          ) : (
-            <Card className="p-5">
-              <EmptyState
-                icon="🏆"
-                title="No data yet"
-                description="Top students will appear here once submissions are approved."
-              />
-            </Card>
-          )}
-          </div>
+          <TopStudentsPanel students={topStudents} />
+        </div>
         </div>
       )}
 
@@ -597,8 +1173,18 @@ function FacultyHomePage({ reviewsOnly = false }) {
         title={`Review submission — ${reviewing?.studentId?.name || 'student'}`}
         footer={
           <>
-            <Button variant="danger" onClick={() => decide('Rejected')}>Reject</Button>
-            <Button variant="success" onClick={() => decide('Approved')}>Approve</Button>
+            {reviewing?.status === 'Pending' ? (
+              <>
+                <Button variant="danger" onClick={() => decide('Rejected')}>Reject</Button>
+                <Button variant="success" onClick={() => decide('Approved')}>Approve</Button>
+              </>
+            ) : (
+              <span className="text-sm text-slate-500">
+                {reviewing?.status === 'FacultyApproved'
+                  ? 'Already approved — pending HOD verification.'
+                  : 'Already reviewed — no further action available.'}
+              </span>
+            )}
           </>
         }
       >
@@ -754,13 +1340,21 @@ function FacultyHomePage({ reviewsOnly = false }) {
 }
 
 export default function FacultyDashboard() {
+  const [notificationsUnread, setNotificationsUnread] = useState(0)
+  const onUnreadChange = useCallback((count) => setNotificationsUnread(count), [])
   return (
     <Routes>
-      <Route path="" element={<FacultyHomePage />} />
-      <Route path="reviews" element={<FacultyHomePage reviewsOnly />} />
+      <Route
+        path=""
+        element={<FacultyHomePage notificationsUnread={notificationsUnread} onNotificationsUnreadChange={onUnreadChange} />}
+      />
+      <Route
+        path="reviews"
+        element={<FacultyHomePage reviewsOnly notificationsUnread={notificationsUnread} onNotificationsUnreadChange={onUnreadChange} />}
+      />
       <Route path="scoreboard" element={<ScoreboardPage />} />
       <Route path="bulk-academic-metrics" element={<BulkAcademicMetricsUpload />} />
-      <Route path="notifications" element={<FacultyNotificationsPage />} />
+      <Route path="notifications" element={<FacultyNotificationsPage onUnreadChange={onUnreadChange} />} />
       <Route path="*" element={<Navigate to="/faculty" replace />} />
     </Routes>
   )
