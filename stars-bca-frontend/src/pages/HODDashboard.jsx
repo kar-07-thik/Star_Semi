@@ -1,8 +1,12 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react'
+import React, { Suspense, lazy, useEffect, useMemo, useState, useCallback } from 'react'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import Shell from '../components/Shell.jsx'
 import { StatCard, Modal, Button, PageHeader, Card, Toast, ConfirmDialog, EmptyState, LoadingState, Field, Input, Textarea } from '../components/UI.jsx'
-import { getHodSubmissions, getHodDashboard, verifyHodSubmission, bulkVerifyHodSubmissions, lockSemester, unlockSemester, getSubmissionFileBlob, exportHodSubmissions, runHodAiReview } from '../utils/api.js'
+import { getHodSubmissions, getHodDashboard, verifyHodSubmission, bulkVerifyHodSubmissions, lockSemester, unlockSemester, getHodSemesterStatus, getSubmissionFileBlob, exportHodSubmissions, runHodAiReview } from '../utils/api.js'
+import AuditLogsPage from './AuditLogsPage.jsx'
+import AcademicYearPage from './AcademicYearPage.jsx'
+
+const PrincipalDashboard = lazy(() => import('./PrincipalDashboard.jsx'))
 
 /* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
 
@@ -65,11 +69,31 @@ function SemesterLockPage() {
   const [batch, setBatch] = useState('')
   const [toast, setToast] = useState(null)
   const [confirm, setConfirm] = useState(null)
+  const [status, setStatus] = useState(null)
+  const [statusLoading, setStatusLoading] = useState(true)
 
   const notify = useCallback((message, tone = 'success') => {
     setToast({ message, tone })
     window.setTimeout(() => setToast(null), 3200)
   }, [])
+
+  useEffect(() => {
+    let active = true
+    getHodSemesterStatus()
+      .then((res) => { if (active) setStatus(res.data) })
+      .catch(() => { if (active) setStatus(null) })
+      .finally(() => { if (active) setStatusLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  async function refreshStatus() {
+    try {
+      const res = await getHodSemesterStatus()
+      setStatus(res.data)
+    } catch {
+      setStatus(null)
+    }
+  }
 
   async function runLockAction(action) {
     try {
@@ -80,6 +104,7 @@ function SemesterLockPage() {
         await unlockSemester(batch)
         notify(batch ? `Semester unlocked for batch ${batch}.` : 'Semester unlocked for all batches.')
       }
+      await refreshStatus()
     } catch (err) {
       notify(err.message || `Unable to ${action} the semester`, 'error')
     } finally {
@@ -93,10 +118,44 @@ function SemesterLockPage() {
 
       {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
 
+      {!statusLoading && status && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <Card className="p-5">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-slate-400">Locked students</p>
+            <p className="mt-2 font-display text-2xl font-semibold text-ink">{status.locked}</p>
+            <p className="mt-1 text-xs text-slate-400">of {status.total || 0} students cannot submit.</p>
+          </Card>
+          <Card className="p-5">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-slate-400">Locked batches</p>
+            <p className="mt-2 font-display text-2xl font-semibold text-ink">{status.batches?.filter((b) => b.locked > 0).length || 0}</p>
+            <p className="mt-1 text-xs text-slate-400">Batches with locked students.</p>
+          </Card>
+          <Card className="p-5">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-slate-400">Open students</p>
+            <p className="mt-2 font-display text-2xl font-semibold text-leaf-600">{status.unlocked}</p>
+            <p className="mt-1 text-xs text-slate-400">Students can still submit evidence.</p>
+          </Card>
+        </div>
+      )}
+
       <Card className="p-6 max-w-lg">
         <Field label="Batch (optional)" hint="Leave empty to apply to all batches.">
           <Input value={batch} onChange={(e) => setBatch(e.target.value)} placeholder="e.g. 2023-2026" />
         </Field>
+        {!statusLoading && status?.batches?.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {status.batches.map((item) => (
+              <span
+                key={item.name}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] ${
+                  item.locked ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-leaf-200 bg-leaf-50 text-leaf-700'
+                }`}
+              >
+                {item.name}: {item.locked}/{item.total} locked
+              </span>
+            ))}
+          </div>
+        )}
         <div className="flex gap-3 mt-4">
           <Button
             variant="danger"
@@ -482,6 +541,9 @@ export default function HODDashboard() {
         <Route path="" element={<HODHomeWrapper />} />
         <Route path="verify" element={<VerifyPage />} />
         <Route path="semester" element={<SemesterLockPage />} />
+        <Route path="users" element={<Suspense fallback={<LoadingState rows={3} />}><PrincipalDashboard embedded /></Suspense>} />
+        <Route path="audit-logs" element={<AuditLogsPage embedded />} />
+        <Route path="academic-year" element={<AcademicYearPage embedded />} />
         <Route path="*" element={<Navigate to="/hod" replace />} />
       </Routes>
     </Shell>

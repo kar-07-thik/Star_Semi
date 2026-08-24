@@ -15,6 +15,7 @@ import {
   resetUserPassword,
   exportAdminUsers,
   exportAnalytics,
+  downloadAdminReport,
   getDeanStats,
   getDeanDepartmentsPerformance,
   getDeanDepartmentYearPerformance,
@@ -58,7 +59,7 @@ const initialUserForm = {
   section: '',
 }
 
-export default function PrincipalDashboard() {
+export default function PrincipalDashboard({ embedded = false }) {
   const [users, setUsers] = useState([])
   const [query, setQuery] = useState('')
   const [form, setForm] = useState(initialUserForm)
@@ -74,6 +75,18 @@ export default function PrincipalDashboard() {
   const [confirm, setConfirm] = useState(null)
   const [exportingUsers, setExportingUsers] = useState(false)
   const [exportingAnalytics, setExportingAnalytics] = useState(false)
+  const [downloadingReport, setDownloadingReport] = useState(false)
+
+  async function handleDownloadReport() {
+    setDownloadingReport(true)
+    try {
+      await downloadAdminReport()
+    } catch (error) {
+      notify(error.message || 'Unable to download report', 'error')
+    } finally {
+      setDownloadingReport(false)
+    }
+  }
 
   const [deanStats, setDeanStats] = useState({ departments: 0, hods: 0, faculty: 0 })
   const [deanDeptPerformance, setDeanDeptPerformance] = useState([])
@@ -572,14 +585,14 @@ export default function PrincipalDashboard() {
 
   if (loading) {
     return (
-      <Shell role="principal" userName={currentUser.name || 'Admin'} department={currentUser.department || 'User Management'}>
+      <PageFrame embedded={embedded} currentUser={currentUser}>
         <LoadingState rows={3} />
-      </Shell>
+      </PageFrame>
     )
   }
 
   return (
-    <Shell role="principal" userName={currentUser.name || 'Admin'} department={currentUser.department || 'User Management'}>
+    <PageFrame embedded={embedded} currentUser={currentUser}>
       <PageHeader
         title={isDean ? 'Dean Dashboard' : 'Admin Dashboard'}
         subtitle={
@@ -589,6 +602,7 @@ export default function PrincipalDashboard() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={handleDownloadReport} loading={downloadingReport}>⬇ PDF Report</Button>
             <Button variant="outline" onClick={handleExportAnalytics} loading={exportingAnalytics}>⬇ Export Analytics</Button>
             <Button variant="outline" onClick={handleExportUsers} loading={exportingUsers}>⬇ Export Users</Button>
           </div>
@@ -1059,6 +1073,15 @@ export default function PrincipalDashboard() {
         tone={confirm?.tone || 'danger'}
         onConfirm={confirm?.onConfirm}
       />
+    </PageFrame>
+  )
+}
+
+function PageFrame({ embedded, currentUser, children }) {
+  if (embedded) return <>{children}</>
+  return (
+    <Shell role="principal" userName={currentUser.name || 'Admin'} department={currentUser.department || 'User Management'}>
+      {children}
     </Shell>
   )
 }

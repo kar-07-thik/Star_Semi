@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { Spinner } from './components/UI.jsx'
+import ProtectedRoute from './components/ProtectedRoute.jsx'
 
 const Login = lazy(() => import('./pages/Login.jsx'))
 const StudentDashboard = lazy(() => import('./pages/StudentDashboard.jsx'))
@@ -12,6 +13,7 @@ const EditStudent = lazy(() => import('./pages/EditStudent.jsx'))
 const ActivityManagement = lazy(() => import('./pages/ActivityManagement.jsx'))
 const AuditLogsPage = lazy(() => import('./pages/AuditLogsPage.jsx'))
 const AcademicYearPage = lazy(() => import('./pages/AcademicYearPage.jsx'))
+const BulkStudentUpload = lazy(() => import('./pages/BulkStudentUpload.jsx'))
 
 function PageFallback() {
   return (
@@ -29,15 +31,87 @@ export default function App() {
     <Suspense fallback={<PageFallback />}>
       <Routes>
         <Route path="/" element={<Login />} />
-        <Route path="/student/*" element={<StudentDashboard />} />
-        <Route path="/faculty/*" element={<FacultyDashboard />} />
-        <Route path="/principal" element={<PrincipalDashboard />} />
-        <Route path="/hod/*" element={<HODDashboard />} />
-        <Route path="/principal/edit-student/:id" element={<EditStudent />} />
-        
-        <Route path="/principal/activities" element={<ActivityManagement />} />
-        <Route path="/principal/audit-logs" element={<AuditLogsPage />} />
-        <Route path="/principal/academic-year" element={<AcademicYearPage />} />
+        <Route
+          path="/student/*"
+          element={
+            <ProtectedRoute roles={['student']}>
+              <StudentDashboard />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/faculty/*"
+          element={
+            <ProtectedRoute roles={['faculty']}>
+              <FacultyDashboard />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/principal"
+          element={
+            <ProtectedRoute roles={['admin']}>
+              <PrincipalDashboard />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/hod/*"
+          element={
+            <ProtectedRoute roles={['admin']}>
+              <HODDashboard />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/principal/edit-student/:id"
+          element={
+            <ProtectedRoute roles={['admin']}>
+              <EditStudent />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route
+          path="/principal/activities"
+          element={
+            <ProtectedRoute roles={['admin']}>
+              <ActivityManagement />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/principal/audit-logs"
+          element={
+            <ProtectedRoute roles={['admin']}>
+              <AuditLogsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/principal/academic-year"
+          element={
+            <ProtectedRoute roles={['admin']}>
+              <AcademicYearPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/principal/bulk-upload"
+          element={
+            <ProtectedRoute roles={['admin']}>
+              <BulkStudentUpload />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/hod/bulk-upload"
+          element={
+            <ProtectedRoute roles={['admin']}>
+              <BulkStudentUpload />
+            </ProtectedRoute>
+          }
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Suspense>

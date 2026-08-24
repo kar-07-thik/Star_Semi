@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const XLSX = require('xlsx');
 const User = require('../models/User');
 const School = require('../models/School');
@@ -11,6 +12,9 @@ const { normalizeBulkRow, isEmptyRow, getRequiredValidationErrors, getValue } = 
 const { validateDepartmentPayload } = require('../utils/deanScope');
 const { sendSuccess, sendError } = require('../utils/response');
 const { logAudit } = require('../utils/audit');
+const { generateDepartmentSummary } = require('../services/departmentInsightsService');
+
+const escapeRegExp = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const buildUserResponse = (user) => {
   const safeUser = user.toObject ? user.toObject() : { ...user };
@@ -39,6 +43,21 @@ const validateRoleScope = (req, payload) => {
   return null;
 };
 
+const requireDean = (req, res) => {
+  const isDean =
+    req.user?.accountType === 'dean' ||
+    (req.user?.role === 'admin' && req.user?.schoolId && req.user?.accountType !== 'hod');
+  if (!isDean) {
+    sendError(res, 403, 'Only dean or principal accounts can access this endpoint');
+    return false;
+  }
+  if (req.user?.accountType === 'dean' && !req.user?.schoolId) {
+    sendError(res, 403, 'Dean accounts must be assigned to a school');
+    return false;
+  }
+  return true;
+};
+
 const getUsers = async (req, res, next) => {
   try {
     const search = req.query.search || '';
@@ -47,12 +66,13 @@ const getUsers = async (req, res, next) => {
     const query = buildScopeQuery(req, {});
 
     if (search) {
+      const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
-        { registerNo: { $regex: search, $options: 'i' } },
-        { registerNumber: { $regex: search, $options: 'i' } },
-        { regNo: { $regex: search, $options: 'i' } },
+        { name: { $regex: escapedSearch, $options: 'i' } },
+        { email: { $regex: escapedSearch, $options: 'i' } },
+        { registerNo: { $regex: escapedSearch, $options: 'i' } },
+        { registerNumber: { $regex: escapedSearch, $options: 'i' } },
+        { regNo: { $regex: escapedSearch, $options: 'i' } },
       ];
     }
     if (role) query.role = role;
@@ -248,8 +268,19 @@ const createUser = async (req, res, next) => {
     const roleScopeError = validateRoleScope(req, { ...payload, role, accountType });
     if (roleScopeError) return sendError(res, 400, roleScopeError);
 
-    if (!payload.name || !payload.password) {
+    const validateEmail = (email) => {
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    return emailRegex.test(email);
+  };
+  
+  if (!payload.name || !payload.password) {
       return sendError(res, 400, 'Name and password are required');
+    }
+    if (String(payload.password).length < 8) {
+      return sendError(res, 400, 'Password must be at least 8 characters long');
+    }
+    if (payload.email && !validateEmail(payload.email)) {
+      return sendError(res, 400, 'Invalid email format');
     }
 
     if (role === 'student') {
@@ -277,8 +308,8 @@ const createUser = async (req, res, next) => {
     if (existing) return sendError(res, 400, 'A user with that identifier already exists');
 
     const userPayload = {
-      ...payload,
       name: payload.name,
+      password: payload.password,
       role,
       accountType: role === 'admin' ? accountType : null,
       email: payload.email ? payload.email.toLowerCase() : undefined,
@@ -371,15 +402,17 @@ const updateUser = async (req, res, next) => {
     if (isStudentUpdate) {
       const canManageStudents = req.user?.role === 'admin' || req.user?.accountType === 'hod' || req.user?.accountType === 'dean';
       if (!canManageStudents) return sendError(res, 403, 'Only Admin or HOD accounts can edit student details.');
-      if (!updates.name || !String(updates.name).trim()) return sendError(res, 400, 'Name is required');
-      if (!updates.email || !String(updates.email).trim()) return sendError(res, 400, 'Email is required');
+      const effectiveName = updates.name !== undefined ? updates.name : existingUser.name;
+      const effectiveEmail = updates.email !== undefined ? updates.email : existingUser.email;
+      if (!effectiveName || !String(effectiveName).trim()) return sendError(res, 400, 'Name is required');
+      if (!effectiveEmail || !String(effectiveEmail).trim()) return sendError(res, 400, 'Email is required');
       const registerValue = updates.registerNo || updates.registerNumber || updates.regNo || existingUser.registerNo || existingUser.registerNumber || existingUser.regNo;
       if (!registerValue) return sendError(res, 400, 'Register number is required');
 
       const duplicateUser = await User.findOne({
         _id: { $ne: req.params.id },
         $or: [
-          ...(updates.email ? [{ email: String(updates.email).toLowerCase() }] : []),
+          ...(effectiveEmail ? [{ email: String(effectiveEmail).toLowerCase() }] : []),
           ...(registerValue ? [{ registerNo: String(registerValue).trim() }, { registerNumber: String(registerValue).trim() }, { regNo: String(registerValue).trim() }] : []),
         ],
       });
@@ -451,7 +484,10 @@ const deleteUser = async (req, res, next) => {
 
 const resetPassword = async (req, res, next) => {
   try {
-    const newPassword = req.body.newPassword || 'Welcome@123';
+    const newPassword = req.body.newPassword;
+    if (!newPassword || String(newPassword).length < 8) {
+      return sendError(res, 400, 'A new password of at least 8 characters is required');
+    }
     const user = await User.findById(req.params.id);
     if (!user) return sendError(res, 404, 'User not found');
 
@@ -580,6 +616,8 @@ const createBulkUsers = async (req, res, next) => {
     const normalizedRows = rows.map((row) => normalizeBulkRow(row)).filter((row) => !isEmptyRow(row));
     if (!normalizedRows.length) return sendError(res, 400, 'No student rows were found in the uploaded file');
 
+    const batchDefaultPassword = crypto.randomBytes(9).toString('base64').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10);
+
     const selectedSchoolId = req.body?.schoolId || req.body?.selectedSchoolId || req.body?.school || '';
     const selectedDepartmentId = req.body?.departmentId || req.body?.selectedDepartmentId || req.body?.department || '';
     const selectedFacultyId = req.body?.facultyId || req.body?.selectedFacultyId || req.body?.faculty || '';
@@ -656,7 +694,7 @@ const createBulkUsers = async (req, res, next) => {
 
       const payload = {
         name: String(getValue(row, ['name', 'full name', 'fullname']) || '').trim(),
-        password: String(getValue(row, ['password', 'pwd']) || 'Welcome@123').trim(),
+        password: String(getValue(row, ['password', 'pwd']) || batchDefaultPassword).trim(),
         role: 'student',
         accountType: null,
         email: String(emailValue || '').trim().toLowerCase(),
@@ -983,14 +1021,7 @@ const rolloverAcademicYear = async (req, res, next) => {
 
 const getDeanStats = async (req, res, next) => {
   try {
-    const isDean = req.user?.accountType === 'dean' || (req.user?.role === 'admin' && req.user?.schoolId);
-    if (!isDean) {
-      return sendError(res, 403, 'Only dean or principal accounts can access this endpoint');
-    }
-
-    if (req.user?.accountType === 'dean' && !req.user?.schoolId) {
-      return sendError(res, 403, 'Dean accounts must be assigned to a school');
-    }
+    if (!requireDean(req, res)) return;
 
     const schoolId = req.user.schoolId;
 
@@ -1012,14 +1043,7 @@ const getDeanStats = async (req, res, next) => {
 
 const getDeanDepartmentsPerformance = async (req, res, next) => {
   try {
-    const isDean = req.user?.accountType === 'dean' || (req.user?.role === 'admin' && req.user?.schoolId);
-    if (!isDean) {
-      return sendError(res, 403, 'Only dean or principal accounts can access this endpoint');
-    }
-
-    if (req.user?.accountType === 'dean' && !req.user?.schoolId) {
-      return sendError(res, 403, 'Dean accounts must be assigned to a school');
-    }
+    if (!requireDean(req, res)) return;
 
     const schoolId = req.user.schoolId;
 
@@ -1055,10 +1079,7 @@ const getDeanDepartmentsPerformance = async (req, res, next) => {
 
 const getDeanDepartmentYearPerformance = async (req, res, next) => {
   try {
-    const isDean = req.user?.accountType === 'dean' || (req.user?.role === 'admin' && req.user?.schoolId);
-    if (!isDean) {
-      return sendError(res, 403, 'Only dean or principal accounts can access this endpoint');
-    }
+    if (!requireDean(req, res)) return;
 
     const { departmentId } = req.params;
     const schoolId = req.user.schoolId;
@@ -1109,10 +1130,7 @@ const getDeanDepartmentYearPerformance = async (req, res, next) => {
 
 const getDeanDepartmentStudentPerformance = async (req, res, next) => {
   try {
-    const isDean = req.user?.accountType === 'dean' || (req.user?.role === 'admin' && req.user?.schoolId);
-    if (!isDean) {
-      return sendError(res, 403, 'Only dean or principal accounts can access this endpoint');
-    }
+    if (!requireDean(req, res)) return;
 
     const { departmentId } = req.params;
     const schoolId = req.user.schoolId;
@@ -1181,10 +1199,7 @@ const getDeanDepartmentStudentPerformance = async (req, res, next) => {
 
 const getDeanTopPerformers = async (req, res, next) => {
   try {
-    const isDean = req.user?.accountType === 'dean' || (req.user?.role === 'admin' && req.user?.schoolId);
-    if (!isDean) {
-      return sendError(res, 403, 'Only dean or principal accounts can access this endpoint');
-    }
+    if (!requireDean(req, res)) return;
 
     const { departmentId } = req.params;
     const schoolId = req.user.schoolId;
@@ -1257,6 +1272,329 @@ const getDeanTopPerformers = async (req, res, next) => {
   }
 };
 
+const deleteAuditLog = async (req, res, next) => {
+  try {
+    if (req.user?.accountType === 'hod') {
+      return sendError(res, 403, 'HOD accounts cannot delete audit logs');
+    }
+    const log = await AuditLog.findByIdAndDelete(req.params.id);
+    if (!log) return sendError(res, 404, 'Audit log not found');
+
+    await logAudit(req, {
+      action: 'Audit log deleted',
+      entityType: 'AuditLog',
+      entityId: log._id,
+      details: { action: log.action, actor: log.actorName || log.actorId?.toString() || 'System' },
+    });
+    return sendSuccess(res, 200, 'Audit log deleted', log);
+  } catch (error) {
+    next(error);
+  }
+};
+
+const clearAuditLogs = async (req, res, next) => {
+  try {
+    if (req.user?.accountType === 'hod') {
+      return sendError(res, 403, 'HOD accounts cannot clear audit logs');
+    }
+    const result = await AuditLog.deleteMany({});
+    await logAudit(req, {
+      action: 'Audit logs cleared',
+      entityType: 'AuditLog',
+      details: { deleted: result.deletedCount },
+    });
+    return sendSuccess(res, 200, `Deleted ${result.deletedCount} audit log${result.deletedCount === 1 ? '' : 's'}`, { deleted: result.deletedCount });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const buildDepartmentMetrics = async (departmentId) => {
+  const students = await User.find({ role: 'student', departmentId }).select('_id name registerNo registerNumber regNo year batch semesterBatch').lean();
+  const studentIds = students.map((student) => student._id);
+  const totalPoints = await Submission.aggregate([
+    { $match: { status: 'Approved', studentId: { $in: studentIds } } },
+    { $group: { _id: null, total: { $sum: '$pointsAwarded' }, submissions: { $sum: 1 } } },
+  ]);
+  const pointResults = await Submission.aggregate([
+    { $match: { status: 'Approved', studentId: { $in: studentIds } } },
+    { $group: { _id: '$studentId', totalPoints: { $sum: '$pointsAwarded' } } },
+  ]);
+  const pointMap = new Map(pointResults.map((entry) => [entry._id.toString(), entry.totalPoints || 0]));
+  const topStudents = students
+    .map((student) => ({
+      name: student.name,
+      registerNumber: student.registerNumber || student.registerNo || student.regNo || '',
+      totalPoints: pointMap.get(student._id.toString()) || 0,
+    }))
+    .sort((a, b) => (b.totalPoints || 0) - (a.totalPoints || 0))
+    .slice(0, 5);
+  return {
+    studentCount: studentIds.length,
+    totalPoints: totalPoints[0]?.total || 0,
+    submissionCount: totalPoints[0]?.submissions || 0,
+    averageScore: studentIds.length ? Math.round((totalPoints[0]?.total || 0) / studentIds.length) : 0,
+    topStudents,
+  };
+};
+
+const exportAdminReport = async (req, res, next) => {
+  try {
+    let sections = [];
+    let subtitle = 'Institution-wide performance report';
+    if (req.user?.accountType === 'dean' && req.user.schoolId) {
+      const school = await School.findById(req.user.schoolId).select('name').lean().catch(() => null);
+      const departments = await Department.find({ schoolId: req.user.schoolId, status: 'Active' }).select('name').sort({ name: 1 }).lean();
+      sections = await Promise.all(departments.map(async (department) => {
+        const metrics = await buildDepartmentMetrics(department._id);
+        return { title: department.name, metrics };
+      }));
+      subtitle = `${school?.name || 'Dean'} — School-wide performance report`;
+    } else if (req.user?.accountType === 'hod' && req.user.departmentId) {
+      const department = await Department.findById(req.user.departmentId).select('name').lean().catch(() => null);
+      sections = [{ title: department?.name || 'Department', metrics: await buildDepartmentMetrics(req.user.departmentId) }];
+      subtitle = `${department?.name || 'HOD'} — Department performance report`;
+    } else {
+      const departments = await Department.find({ status: 'Active' }).select('name').sort({ name: 1 }).lean();
+      sections = await Promise.all(departments.map(async (department) => {
+        const metrics = await buildDepartmentMetrics(department._id);
+        return { title: department.name, metrics };
+      }));
+    }
+
+    const PDFDocument = require('pdfkit');
+    const doc = new PDFDocument({ size: 'A4', margin: 48 });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="institution-report.pdf"');
+    doc.pipe(res);
+
+    doc.fontSize(20).fillColor('#111827').text('STARS-BCA Performance Report');
+    doc.fontSize(9).fillColor('#6b7280').text(`KPR College of Arts and Science — Generated ${new Date().toLocaleDateString('en-IN')}`);
+    doc.moveDown(0.2);
+    doc.fontSize(10).fillColor('#374151').text(subtitle);
+    doc.moveDown(0.4);
+    doc.moveTo(48, doc.y).lineTo(552, doc.y).strokeColor('#e5e7eb').stroke();
+    doc.moveDown(0.6);
+
+    sections.forEach((section) => {
+      doc.fontSize(13).fillColor('#111827').text(section.title);
+      doc.moveDown(0.3);
+      doc.fontSize(10).fillColor('#6b7280').text('Students: ', { continued: true }).fillColor('#111827').text(`${section.metrics.studentCount}`);
+      doc.fontSize(10).fillColor('#6b7280').text('Approved submissions: ', { continued: true }).fillColor('#111827').text(`${section.metrics.submissionCount}`);
+      doc.fontSize(10).fillColor('#6b7280').text('Total points: ', { continued: true }).fillColor('#111827').text(`${section.metrics.totalPoints}`);
+      doc.fontSize(10).fillColor('#6b7280').text('Average score per student: ', { continued: true }).fillColor('#111827').text(`${section.metrics.averageScore}`);
+
+      if (section.metrics.topStudents.length) {
+        doc.moveDown(0.3);
+        doc.fontSize(10).fillColor('#6b7280').text('Top students');
+        section.metrics.topStudents.forEach((student, index) => {
+          doc.fontSize(9).fillColor('#6b7280').text(`  ${index + 1}. `, { continued: true }).fillColor('#111827').text(`${student.name} (${student.registerNumber || '—'}) — ${student.totalPoints} pts`);
+        });
+      }
+      doc.moveDown(0.7);
+    });
+
+    doc.end();
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getDepartmentStats = async (req, res, next) => {
+  try {
+    const scopeQuery = buildScopeQuery(req);
+
+    const departments = await Department.find(scopeQuery.departmentId ? { _id: scopeQuery.departmentId } : {}).select('name schoolId').lean();
+
+    const studentQuery = { role: 'student', status: 'Active' };
+    if (scopeQuery.departmentId) studentQuery.departmentId = scopeQuery.departmentId;
+    if (scopeQuery.schoolId) studentQuery.schoolId = scopeQuery.schoolId;
+
+    const students = await User.find(studentQuery).select('departmentId department').lean();
+    const deptStudentMap = {};
+    students.forEach((s) => {
+      const dept = s.department || 'Unknown';
+      deptStudentMap[dept] = (deptStudentMap[dept] || 0) + 1;
+    });
+
+    const studentIds = students.map((s) => s._id);
+    const pointRows = await Submission.aggregate([
+      { $match: { status: 'Approved', studentId: { $in: studentIds } } },
+      { $lookup: { from: 'users', localField: 'studentId', foreignField: '_id', as: 'student' } },
+      { $unwind: { path: '$student', preserveNullAndEmptyArrays: true } },
+      {
+        $group: {
+          _id: '$student.department',
+          totalPoints: { $sum: '$pointsAwarded' },
+          submissions: { $sum: 1 },
+          avgPoints: { $avg: '$pointsAwarded' },
+        },
+      },
+    ]);
+
+    const verticalRows = await Submission.aggregate([
+      { $match: { status: 'Approved', studentId: { $in: studentIds } } },
+      { $lookup: { from: 'activities', localField: 'activityId', foreignField: '_id', as: 'activity' } },
+      { $unwind: { path: '$activity', preserveNullAndEmptyArrays: true } },
+      {
+        $group: {
+          _id: { department: '$student.department', vertical: '$activity.vertical' },
+          points: { $sum: '$pointsAwarded' },
+        },
+      },
+    ]);
+
+    const deptMap = {};
+    pointRows.forEach((row) => {
+      const dept = row._id || 'Unknown';
+      deptMap[dept] = {
+        department: dept,
+        students: deptStudentMap[dept] || 0,
+        totalPoints: row.totalPoints || 0,
+        submissions: row.submissions || 0,
+        avgPoints: Math.round((row.avgPoints || 0) * 10) / 10,
+      };
+    });
+
+    Object.keys(deptStudentMap).forEach((dept) => {
+      if (!deptMap[dept]) {
+        deptMap[dept] = { department: dept, students: deptStudentMap[dept], totalPoints: 0, submissions: 0, avgPoints: 0 };
+      }
+    });
+
+    const verticalByDept = {};
+    verticalRows.forEach((row) => {
+      const dept = row._id?.department || 'Unknown';
+      const vertical = row._id?.vertical || 'General';
+      if (!verticalByDept[dept]) verticalByDept[dept] = {};
+      verticalByDept[dept][vertical] = row.points || 0;
+    });
+
+    return sendSuccess(res, 200, 'Department stats fetched', {
+      departments: Object.values(deptMap).sort((a, b) => b.totalPoints - a.totalPoints),
+      verticalByDept,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const bulkAssignFaculty = async (req, res, next) => {
+  try {
+    if (!req.file) return sendError(res, 400, 'Please upload an Excel file');
+
+    const fileName = (req.file.originalname || '').toLowerCase();
+    const contentType = (req.file.mimetype || '').toLowerCase();
+    const buffer = req.file.buffer;
+
+    let rows = [];
+    if (fileName.endsWith('.xlsx') || fileName.endsWith('.xls') || contentType.includes('spreadsheetml') || contentType.includes('excel')) {
+      const workbook = XLSX.read(buffer, { type: 'buffer' });
+      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' }) || [];
+    } else {
+      return sendError(res, 400, 'Please upload a valid Excel file (.xlsx/.xls)');
+    }
+
+    const normalizedRows = rows.map((row) => normalizeBulkRow(row)).filter((row) => !isEmptyRow(row));
+    if (!normalizedRows.length) return sendError(res, 400, 'No rows were found in the uploaded file');
+
+    const summary = { totalRows: normalizedRows.length, successCount: 0, failureCount: 0, notFoundCount: 0, validationErrors: [] };
+
+    for (const [index, row] of normalizedRows.entries()) {
+      const rowNumber = index + 2;
+      const emailValue = String(getValue(row, ['email', 'faculty email', 'email id', 'emailaddress']) || '').trim().toLowerCase();
+      const nameValue = String(getValue(row, ['name', 'faculty name', 'full name', 'fullname']) || '').trim();
+      const departmentValue = String(getValue(row, ['department', 'department code', 'dept', 'department name', 'departmentcode', 'dept code', 'deptcode']) || '').trim();
+
+      if (!emailValue && !nameValue) {
+        summary.failureCount += 1;
+        summary.validationErrors.push({ rowNumber, errors: ['Faculty email or name is required'] });
+        continue;
+      }
+      if (!departmentValue) {
+        summary.failureCount += 1;
+        summary.validationErrors.push({ rowNumber, errors: ['Department code or name is required'] });
+        continue;
+      }
+
+      const faculty = await User.findOne({
+        role: { $in: ['faculty', 'teacher'] },
+        ...(emailValue ? { email: emailValue } : { name: nameValue }),
+      }).lean();
+      if (!faculty) {
+        summary.failureCount += 1;
+        summary.notFoundCount += 1;
+        summary.validationErrors.push({ rowNumber, errors: [`No faculty found for ${emailValue || nameValue}`] });
+        continue;
+      }
+
+      const department = await Department.findOne({
+        $or: [{ code: departmentValue }, { name: new RegExp(`^${escapeRegExp(departmentValue)}$`, 'i') }],
+      }).lean();
+      if (!department) {
+        summary.failureCount += 1;
+        summary.validationErrors.push({ rowNumber, errors: [`Department "${departmentValue}" not found`] });
+        continue;
+      }
+
+      if (req.user?.accountType === 'hod' && req.user.departmentId && department._id.toString() !== req.user.departmentId.toString()) {
+        summary.failureCount += 1;
+        summary.validationErrors.push({ rowNumber, errors: ['HOD accounts can only assign faculty to their own department'] });
+        continue;
+      }
+      if (req.user?.accountType === 'dean' && req.user.schoolId && department.schoolId && department.schoolId.toString() !== req.user.schoolId.toString()) {
+        summary.failureCount += 1;
+        summary.validationErrors.push({ rowNumber, errors: [`Department "${departmentValue}" is outside your school`] });
+        continue;
+      }
+
+      const school = department.schoolId ? await School.findById(department.schoolId).select('name').lean().catch(() => null) : null;
+
+      await User.updateOne(
+        { _id: faculty._id },
+        {
+          $set: {
+            departmentId: department._id,
+            department: department.name || departmentValue,
+            schoolId: department.schoolId || null,
+            school: school?.name || '',
+          },
+        }
+      );
+      summary.successCount += 1;
+    }
+
+    await logAudit(req, {
+      action: 'Bulk faculty assignment',
+      entityType: 'User',
+      details: {
+        fileName: fileName || '',
+        totalRows: summary.totalRows,
+        successCount: summary.successCount,
+        failureCount: summary.failureCount,
+      },
+    });
+
+    return sendSuccess(res, 200, 'Bulk faculty assignment completed', summary);
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getDepartmentAiSummary = async (req, res, next) => {
+  try {
+    const result = await generateDepartmentSummary({
+      schoolId: req.user?.accountType === 'dean' ? req.user.schoolId : undefined,
+      departmentId: req.user?.accountType === 'hod' ? req.user.departmentId : undefined,
+    });
+
+    return sendSuccess(res, 200, 'AI department summary generated', result);
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getUsers,
   exportUsers,
@@ -1278,6 +1616,8 @@ module.exports = {
   exportAnalytics,
   downloadBulkTemplate,
   getAuditLogs,
+  deleteAuditLog,
+  clearAuditLogs,
   getAcademicSettings,
   updateAcademicSettings,
   rolloverAcademicYear,
@@ -1286,4 +1626,8 @@ module.exports = {
   getDeanDepartmentYearPerformance,
   getDeanDepartmentStudentPerformance,
   getDeanTopPerformers,
+  exportAdminReport,
+  getDepartmentStats,
+  bulkAssignFaculty,
+  getDepartmentAiSummary,
 };

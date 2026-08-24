@@ -328,6 +328,30 @@ export async function getAuditLogs(page = 1, limit = 20, action = '') {
   return request(`/api/admin/audit-logs?${query.toString()}`)
 }
 
+export async function deleteAuditLog(id) {
+  return request(`/api/admin/audit-logs/${id}`, { method: 'DELETE' })
+}
+
+export async function clearAuditLogs() {
+  return request('/api/admin/audit-logs', { method: 'DELETE' })
+}
+
+export function downloadAdminReport() {
+  return downloadFile('/api/admin/report', 'institution-report.pdf')
+}
+
+export async function getDepartmentStats() {
+  return request('/api/admin/department-stats')
+}
+
+export async function getDepartmentAiSummary() {
+  return request('/api/admin/ai/department-summary')
+}
+
+export async function bulkAssignFaculty(formData) {
+  return request('/api/admin/users/bulk-assign-faculty', { method: 'POST', body: formData, isFormData: true })
+}
+
 export async function getAcademicSettings() {
   return request('/api/admin/academic-year')
 }
@@ -399,6 +423,10 @@ export async function lockSemester(batch) {
 
 export async function unlockSemester(batch) {
   return request('/api/hod/semester/unlock', { method: 'PUT', body: { batch: batch || undefined } })
+}
+
+export async function getHodSemesterStatus() {
+  return request('/api/hod/semester/status')
 }
 
 export async function getAcademicMetricsRegNos() {

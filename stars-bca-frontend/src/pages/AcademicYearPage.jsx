@@ -5,7 +5,7 @@ import { getAcademicSettings, updateAcademicSettings, rolloverAcademicYear } fro
 
 /* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
 
-export default function AcademicYearPage() {
+export default function AcademicYearPage({ embedded = false }) {
   const currentUser = useMemo(() => {
     try { return JSON.parse(localStorage.getItem('stars_user') || '{}') } catch { return {} }
   }, [])
@@ -68,14 +68,14 @@ export default function AcademicYearPage() {
 
   if (loading) {
     return (
-      <Shell role="principal" userName={currentUser.name || 'Admin'} department={currentUser.department || 'Academic Year'}>
+      <PageFrame embedded={embedded} currentUser={currentUser}>
         <LoadingState rows={3} />
-      </Shell>
+      </PageFrame>
     )
   }
 
   return (
-    <Shell role="principal" userName={currentUser.name || 'Admin'} department={currentUser.department || 'Academic Year'}>
+    <PageFrame embedded={embedded} currentUser={currentUser}>
       <div>
         <h1 className="font-display text-2xl font-semibold leading-tight tracking-tight text-ink md:text-3xl">Academic Year</h1>
         <p className="mt-1.5 text-sm text-slate-500">Set the active academic year, control the submission window, and promote students at rollover.</p>
@@ -132,6 +132,15 @@ export default function AcademicYearPage() {
         loading={rolloverLoading}
         onConfirm={runRollover}
       />
+    </PageFrame>
+  )
+}
+
+function PageFrame({ embedded, currentUser, children }) {
+  if (embedded) return <>{children}</>
+  return (
+    <Shell role="principal" userName={currentUser.name || 'Admin'} department={currentUser.department || 'Academic Year'}>
+      {children}
     </Shell>
   )
 }

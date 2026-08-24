@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react'
 import Shell from '../components/Shell.jsx'
 import { Button, PageHeader, Card, Toast, Field, Select } from '../components/UI.jsx'
-import { getLookups, bulkUploadUsers, downloadBulkTemplate } from '../utils/api.js'
+import { getLookups, bulkUploadUsers, downloadBulkTemplate, bulkAssignFaculty } from '../utils/api.js'
 
 /* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
 
@@ -17,6 +17,9 @@ export default function BulkStudentUpload() {
   const [downloadingTemplate, setDownloadingTemplate] = useState(false)
   const [summary, setSummary] = useState(null)
   const [toast, setToast] = useState(null)
+  const [assignFile, setAssignFile] = useState(null)
+  const [assignUploading, setAssignUploading] = useState(false)
+  const [assignSummary, setAssignSummary] = useState(null)
 
   const currentUser = useMemo(() => {
     try {
@@ -116,13 +119,41 @@ export default function BulkStudentUpload() {
     }
   }
 
+  async function handleAssignFaculty(event) {
+    event.preventDefault()
+    if (!assignFile) {
+      notify('Choose an Excel file before assigning.', 'error')
+      return
+    }
+    try {
+      setAssignUploading(true)
+      const formData = new FormData()
+      formData.append('file', assignFile)
+      const data = await bulkAssignFaculty(formData)
+      const result = data.data || {}
+      setAssignSummary(result)
+      const failed = (result.failureCount || 0) + (result.notFoundCount || 0)
+      if (failed > 0) {
+        notify(`Faculty assignment finished with ${failed} row${failed === 1 ? '' : 's'} not assigned. Review the summary below.`, 'error')
+      } else {
+        notify(`Faculty assignment completed: ${result.successCount || 0} assigned.`)
+      }
+      event.target.reset()
+      setAssignFile(null)
+    } catch (error) {
+      notify(error.message || 'Unable to assign faculty', 'error')
+    } finally {
+      setAssignUploading(false)
+    }
+  }
+
   return (
     <Shell role={shellRole} userName={currentUser.name || 'Admin'} department={currentUser.department || 'Bulk Upload'}>
       <div className="max-w-5xl space-y-6">
         <PageHeader
-          title="Bulk Student Upload"
-          subtitle="Upload an Excel sheet of students and assign the recommended school, department, and faculty in one action."
-          actions={<Button variant="outline" onClick={handleDownloadTemplate} loading={downloadingTemplate}>⬇ Download Template</Button>}
+          title="Bulk Upload"
+          subtitle="Upload an Excel sheet of students with a recommended school, department, and faculty — or reassign faculty members across departments."
+          actions={<Button variant="outline" onClick={handleDownloadTemplate} loading={downloadingTemplate}>⬇ Student Template</Button>}
         />
 
         {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
@@ -236,6 +267,70 @@ export default function BulkStudentUpload() {
             )}
           </Card>
         )}
+
+        <Card className="p-6">
+          <h2 className="font-display text-lg font-semibold text-ink">Bulk Assign Faculty</h2>
+          <p className="mt-1 text-sm text-slate-400">
+            Upload an Excel sheet with columns <span className="font-mono text-xs">email</span> (or <span className="font-mono text-xs">name</span>) and{' '}
+            <span className="font-mono text-xs">department</span> to move faculty members between departments in one action.
+          </p>
+          <form onSubmit={handleAssignFaculty} className="mt-4 space-y-4">
+            <Field label="Excel file" hint="Only .xlsx and .xls files are accepted.">
+              <label className="flex flex-col items-center justify-center rounded-md border border-dashed border-rule bg-paper px-6 py-8 text-center cursor-pointer hover:border-brand-500 transition-colors">
+                <input type="file" accept=".xlsx,.xls" className="hidden" onChange={(event) => setAssignFile(event.target.files?.[0] || null)} />
+                {assignFile ? (
+                  <>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-leaf-200 bg-leaf-100/60 font-mono text-sm text-leaf-600">✓</span>
+                    <p className="mt-2 text-sm font-semibold text-ink">{assignFile.name}</p>
+                    <p className="mt-1 text-xs text-slate-400">{(assignFile.size / 1024).toFixed(1)} KB — click to change</p>
+                  </>
+                ) : (
+                  <>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-rule bg-card font-mono text-base text-slate-400">↑</span>
+                    <p className="mt-2 text-sm font-medium text-slate-500">Click to choose your Excel file</p>
+                    <p className="mt-1 text-xs text-slate-400">.xlsx or .xls</p>
+                  </>
+                )}
+              </label>
+            </Field>
+            <Button type="submit" loading={assignUploading} disabled={!assignFile} className="w-full md:w-auto">
+              {assignUploading ? 'Assigning…' : 'Assign Faculty'}
+            </Button>
+          </form>
+
+          {assignSummary && (
+            <div className="mt-6">
+              <h3 className="text-sm font-semibold text-ink">Assignment summary</h3>
+              <div className="mt-3 grid grid-cols-3 gap-3">
+                <div className="rounded-md border border-rule bg-card p-4">
+                  <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-slate-400">Total rows</p>
+                  <p className="mt-1 text-2xl font-semibold text-ink">{assignSummary.totalRows || 0}</p>
+                </div>
+                <div className="rounded-md border border-leaf-200 bg-leaf-100/60 p-4">
+                  <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-leaf-600">Assigned</p>
+                  <p className="mt-1 text-2xl font-semibold text-leaf-600">{assignSummary.successCount || 0}</p>
+                </div>
+                <div className="rounded-md border border-rose-200 bg-rose-50/60 p-4">
+                  <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-rose-600">Not assigned</p>
+                  <p className="mt-1 text-2xl font-semibold text-rose-600">{(assignSummary.failureCount || 0) + (assignSummary.notFoundCount || 0)}</p>
+                </div>
+              </div>
+
+              {assignSummary.validationErrors?.length > 0 && (
+                <div className="mt-5 space-y-2">
+                  {assignSummary.validationErrors.map((item, index) => (
+                    <div key={`${item.rowNumber}-${index}`} className="rounded-md border border-rule p-3 text-sm text-slate-600">
+                      <p className="font-medium text-ink">Row {item.rowNumber}</p>
+                      <ul className="mt-1 list-disc pl-5 space-y-1">
+                        {item.errors.map((error, errorIndex) => <li key={`${error}-${errorIndex}`}>{error}</li>)}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
       </div>
     </Shell>
   )

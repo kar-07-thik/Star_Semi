@@ -338,6 +338,32 @@ const lockSemester = async (req, res, next) => {
   }
 };
 
+const getSemesterStatus = async (req, res, next) => {
+  try {
+    const query = { role: 'student', departmentId: req.user.departmentId };
+    const students = await User.find(query).select('semesterLocked semesterBatch batch').lean();
+    const locked = students.filter((s) => s.semesterLocked).length;
+    const total = students.length;
+
+    const batches = {};
+    students.forEach((s) => {
+      const batch = s.semesterBatch || s.batch || 'all';
+      if (!batches[batch]) batches[batch] = { locked: 0, total: 0 };
+      batches[batch].total += 1;
+      if (s.semesterLocked) batches[batch].locked += 1;
+    });
+
+    return sendSuccess(res, 200, 'Semester status fetched', {
+      locked,
+      unlocked: total - locked,
+      total,
+      batches: Object.entries(batches).map(([name, value]) => ({ name, ...value })),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const unlockSemester = async (req, res, next) => {
   try {
     const { batch } = req.body;
@@ -385,5 +411,6 @@ module.exports = {
   exportSubmissions,
   lockSemester,
   unlockSemester,
+  getSemesterStatus,
   runAiReview,
 };

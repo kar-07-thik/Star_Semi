@@ -34,12 +34,15 @@ const NAV = {
   principal: [
     { to: '/principal', label: 'Performance Dashboard', icon: '\u25C8' },
     { to: '/principal/activities', label: 'Activities', icon: '\u2605' },
+    { to: '/principal/bulk-upload', label: 'Bulk Upload', icon: '\u2191' },
     { to: '/principal/audit-logs', label: 'Audit Logs', icon: '\u2691' },
     { to: '/principal/academic-year', label: 'Academic Year', icon: '\u26BF' },
   ],
   hod: [
     { to: '/hod', label: 'Performance Dashboard', icon: '\u25C8' },
     { to: '/hod/verify', label: 'Verify Submissions', icon: '\u2713' },
+    { to: '/hod/users', label: 'User Management', icon: '\u2699' },
+    { to: '/hod/bulk-upload', label: 'Bulk Upload', icon: '\u2191' },
     { to: '/hod/semester', label: 'Semester Lock', icon: '\u26BF' },
     { to: '/hod/audit-logs', label: 'Audit Logs', icon: '\u2691' },
     { to: '/hod/academic-year', label: 'Academic Year', icon: '\u26BF' },

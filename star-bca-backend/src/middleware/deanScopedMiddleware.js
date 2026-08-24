@@ -9,6 +9,9 @@ const deanReadOnlyRoutes = new Set([
   '/academic-year',
   '/bulk-upload/template',
   '/users',
+  '/department-stats',
+  '/report',
+  '/ai/department-summary',
   '/dean/stats',
   '/dean/departments-performance',
 ]);
@@ -57,6 +60,10 @@ const deanScopedMiddleware = (req, res, next) => {
 
   const isAllowedWriteRoute = routeCandidates.some((pathname) => {
     if (pathname === '/departments' || pathname === '/users' || pathname === '/users/bulk-upload') return true;
+    if (pathname === '/activities' || pathname.startsWith('/activities/')) return true;
+    if (pathname === '/academic-year' || pathname.startsWith('/academic-year/')) return true;
+    if (pathname === '/audit-logs' || pathname.startsWith('/audit-logs/')) return true;
+    if (pathname === '/users/bulk-assign-faculty') return true;
     if (pathname.startsWith('/departments/') && (method === 'PUT' || method === 'DELETE')) return true;
     if (pathname.startsWith('/users/') && (method === 'PUT' || method === 'DELETE' || method === 'POST')) return true;
     if (pathname.startsWith('/dean/departments/') && method === 'GET') return true;
