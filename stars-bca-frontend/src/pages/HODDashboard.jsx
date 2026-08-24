@@ -1,16 +1,26 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState, useCallback } from 'react'
 import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import Shell from '../components/Shell.jsx'
-import { StatCard, Modal, Button, PageHeader, Card, Toast, ConfirmDialog, EmptyState, LoadingState, Field, Input, Textarea } from '../components/UI.jsx'
-import { getHodSubmissions, getHodDashboard, verifyHodSubmission, bulkVerifyHodSubmissions, lockSemester, unlockSemester, getHodSemesterStatus, getSubmissionFileBlob, exportHodSubmissions, runHodAiReview } from '../utils/api.js'
-import AuditLogsPage from './AuditLogsPage.jsx'
-import AcademicYearPage from './AcademicYearPage.jsx'
+import { StatCard, Modal, Button, PageHeader, Card, Toast, ConfirmDialog, EmptyState, LoadingState, Field, Input, Textarea, StatusBadge } from '../components/UI.jsx'
+import { getHodSubmissions, getHodDashboard, verifyHodSubmission, bulkVerifyHodSubmissions, lockSemester, unlockSemester, getHodSemesterStatus, getHodLeaderboard, getHodAtRisk, getHodFacultyOverview, getHodStudentOverview, exportHodLeaderboard, exportHodFacultyOverview, getSubmissionFileBlob, exportHodSubmissions, runHodAiReview } from '../utils/api.js'
 
 const PrincipalDashboard = lazy(() => import('./PrincipalDashboard.jsx'))
 
-/* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
+/* Hallmark Â· genre: editorial Â· macrostructure: Workbench Â· design-system: design.md Â· designed-as-app */
 
 function HODHome({ stats, pendingList }) {
+  const [atRisk, setAtRisk] = useState([])
+  const [viewingId, setViewingId] = useState(null)
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    let active = true
+    getHodAtRisk()
+      .then((res) => { if (active) setAtRisk(res.data?.atRisk || []) })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
+
   return (
     <div className="space-y-6">
       <PageHeader title="HOD Dashboard" subtitle="Verify faculty-approved submissions and manage your department." />
@@ -18,16 +28,59 @@ function HODHome({ stats, pendingList }) {
         <StatCard label="Pending HOD Approval" value={stats.pendingHOD} sub="Awaiting your review" accent="amber" />
         <StatCard label="Approved" value={stats.approved} sub="This term" accent="leaf" />
         <StatCard label="Rejected" value={stats.rejected} sub="Needs resubmission" accent="rose" />
-        <StatCard label="Total Students" value={stats.totalStudents} sub="In your department" accent="brand" />
+        <StatCard label="At-Risk Students" value={atRisk.length} sub="No approved points yet" accent="brand" />
       </div>
       <Card className="p-5">
         <h2 className="font-display text-lg font-semibold text-ink mb-3">Pending HOD Verification</h2>
         {pendingList.length > 0 ? (
           <PendingTable submissions={pendingList} />
         ) : (
-          <EmptyState icon="✓" title="No submissions pending" description="Nothing is waiting for your HOD approval right now." />
+          <EmptyState icon="âœ“" title="No submissions pending" description="Nothing is waiting for your HOD approval right now." />
         )}
       </Card>
+
+      {atRisk.length > 0 && (
+        <Card className="p-5">
+          <div className="flex items-center justify-between mb-3 gap-3">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-ink">Students Needing Attention</h2>
+              <p className="text-sm text-slate-400 mt-1">These students have no approved STAR points yet â€” consider following up.</p>
+            </div>
+            <Button size="sm" variant="outline" onClick={() => navigate('/hod/leaderboard')}>View Leaderboard</Button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-paper/60 text-slate-400 text-[11px] uppercase tracking-[0.14em]">
+                <tr>
+                  <th className="text-left font-medium px-3 py-2.5">Student</th>
+                  <th className="text-left font-medium px-3 py-2.5">Register No</th>
+                  <th className="text-left font-medium px-3 py-2.5">Batch</th>
+                  <th className="text-right font-medium px-3 py-2.5">Approved SP</th>
+                  <th className="text-right font-medium px-3 py-2.5">Profile</th>
+                </tr>
+              </thead>
+              <tbody>
+                {atRisk.slice(0, 8).map((student) => (
+                  <tr key={student._id} className="border-b border-rule transition-colors hover:bg-paper/60">
+                    <td className="px-3 py-2.5 font-medium text-ink">{student.name}</td>
+                    <td className="px-3 py-2.5 text-slate-500">{student.registerNumber || 'â€”'}</td>
+                    <td className="px-3 py-2.5 text-slate-500">{student.batch || 'â€”'}</td>
+                    <td className="px-3 py-2.5 text-right font-mono text-slate-600">{student.totalPoints || 0}</td>
+                    <td className="px-3 py-2.5 text-right">
+                      <Button size="sm" variant="outline" onClick={() => setViewingId(student._id)}>View</Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {atRisk.length > 8 && (
+            <p className="mt-3 text-xs text-slate-400">+ {atRisk.length - 8} more at-risk students in your department.</p>
+          )}
+        </Card>
+      )}
+
+      <StudentOverviewModal studentId={viewingId} onClose={() => setViewingId(null)} />
     </div>
   )
 }
@@ -199,6 +252,7 @@ function VerifyPage() {
   const [bulkLoading, setBulkLoading] = useState(false)
   const [bulkRemarks, setBulkRemarks] = useState('')
   const [flagged, setFlagged] = useState(false)
+  const [search, setSearch] = useState('')
   const [aiReviewing, setAiReviewing] = useState(false)
   const [aiResult, setAiResult] = useState(null)
 
@@ -243,7 +297,7 @@ function VerifyPage() {
     async function load() {
       try {
         setLoading(true)
-        const [subData, statsData] = await Promise.all([getHodSubmissions(50, flagged), getHodDashboard()])
+        const [subData, statsData] = await Promise.all([getHodSubmissions(50, flagged, search), getHodDashboard()])
         setSubmissions(subData.data.submissions || [])
         setStats(statsData.data)
       } catch (err) {
@@ -252,9 +306,10 @@ function VerifyPage() {
         setLoading(false)
       }
     }
-    load()
+    const timeout = setTimeout(load, search ? 300 : 0)
+    return () => clearTimeout(timeout)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flagged])
+  }, [flagged, search])
 
   async function handleVerify(status) {
     if (!reviewing) return
@@ -316,14 +371,24 @@ function VerifyPage() {
         actions={
           <div className="flex items-center gap-2">
             <Button size="sm" variant={flagged ? 'brand' : 'outline'} onClick={() => setFlagged((prev) => !prev)}>
-              {flagged ? '✓ Showing flagged' : '⚑ Flagged only'}
+              {flagged ? 'âœ“ Showing flagged' : 'âš‘ Flagged only'}
             </Button>
-            <Button variant="outline" size="sm" onClick={() => exportHodSubmissions('FacultyApproved')}>⬇ Export Excel</Button>
+            <Button variant="outline" size="sm" onClick={() => exportHodSubmissions('FacultyApproved')}>â¬‡ Export Excel</Button>
           </div>
         }
       />
 
       {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
+
+      <div className="flex flex-col gap-3 md:flex-row md:items-center">
+        <Input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search student or activityâ€¦"
+          className="!bg-card !border-rule md:!w-72"
+        />
+        <p className="text-xs text-slate-400">{submissions.length} submission{submissions.length === 1 ? '' : 's'} in queue</p>
+      </div>
 
       {submissions.length > 0 ? (
         <Card className="overflow-hidden">
@@ -386,13 +451,13 @@ function VerifyPage() {
           </div>
         </Card>
       ) : (
-        <EmptyState icon="✓" title="Nothing to verify" description="No submissions are pending HOD approval right now." />
+        <EmptyState icon="âœ“" title="Nothing to verify" description="No submissions are pending HOD approval right now." />
       )}
 
       <Modal
         open={!!reviewing}
         onClose={() => setReviewing(null)}
-        title={`Verify — ${reviewing?.studentId?.name || ''}`}
+        title={`Verify â€” ${reviewing?.studentId?.name || ''}`}
         footer={
           <>
             <Button variant="danger" onClick={() => handleVerify('Rejected')}>Reject</Button>
@@ -517,9 +582,296 @@ function VerifyPage() {
         inputLabel={bulkConfirm?.action === 'Rejected' ? 'Rejection reason' : undefined}
         inputValue={bulkRemarks}
         onInputChange={setBulkRemarks}
-        inputPlaceholder={bulkConfirm?.action === 'Rejected' ? 'Explain why submissions are being rejected…' : undefined}
+        inputPlaceholder={bulkConfirm?.action === 'Rejected' ? 'Explain why submissions are being rejectedâ€¦' : undefined}
       />
     </div>
+  )
+}
+
+function LeaderboardPage() {
+  const [entries, setEntries] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [viewingId, setViewingId] = useState(null)
+  const [exporting, setExporting] = useState(false)
+
+  async function handleExport() {
+    setExporting(true)
+    try {
+      await exportHodLeaderboard()
+    } catch {
+      // export failures surface via browser download errors; nothing else to do
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  useEffect(() => {
+    let active = true
+    getHodLeaderboard(25)
+      .then((res) => { if (active) setEntries(res.data?.leaderboard || []) })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  const medalStyles = [
+    { ring: 'border-amber-300', chip: 'bg-amber-100 text-amber-700', label: '1st' },
+    { ring: 'border-slate-300', chip: 'bg-slate-200 text-slate-600', label: '2nd' },
+    { ring: 'border-orange-300', chip: 'bg-orange-100 text-orange-700', label: '3rd' },
+  ]
+
+  if (loading) return <LoadingState rows={5} />
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Department Leaderboard"
+        subtitle="Top students in your department ranked by approved STAR points."
+        actions={<Button variant="outline" onClick={handleExport} loading={exporting}>⬇ Export Excel</Button>}
+      />
+
+      {entries.length === 0 ? (
+        <Card className="p-6">
+          <EmptyState icon="â˜…" title="No leaderboard yet" description="Students appear here once they earn approved STAR points." />
+        </Card>
+      ) : (
+        <>
+          {entries.length >= 3 && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {entries.slice(0, 3).map((entry, index) => (
+                <Card key={entry._id} className={`p-5 border-2 ${medalStyles[index].ring}`}>
+                  <div className="flex items-center gap-3">
+                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-display text-sm font-bold ${medalStyles[index].chip}`}>
+                      {medalStyles[index].label}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-ink truncate">{entry.name}</p>
+                      <p className="font-mono text-xs text-slate-400">{entry.registerNumber || 'â€”'}</p>
+                    </div>
+                    <span className="ml-auto font-mono text-xl font-semibold text-brand-500">{entry.totalPoints}</span>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-400">{entry.approvedSubmissions} approved submission{entry.approvedSubmissions === 1 ? '' : 's'}</p>
+                </Card>
+              ))}
+            </div>
+          )}
+
+          <Card className="overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-paper/60 text-slate-400 text-[11px] uppercase tracking-[0.14em]">
+                  <tr>
+                    <th className="text-left font-medium px-4 py-3">Rank</th>
+                    <th className="text-left font-medium px-4 py-3">Student</th>
+                    <th className="text-left font-medium px-4 py-3">Register No</th>
+                    <th className="text-right font-medium px-4 py-3">Approved</th>
+                    <th className="text-right font-medium px-4 py-3">STAR Points</th>
+                    <th className="text-right font-medium px-4 py-3">Profile</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {entries.map((entry) => (
+                    <tr key={entry._id} className="border-b border-rule transition-colors hover:bg-paper/60">
+                      <td className="px-4 py-2.5">
+                        <span className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-mono text-[11px] font-semibold ${
+                          entry.rank <= 3 ? 'bg-brand-100 text-brand-600' : 'bg-slate-100 text-slate-500'
+                        }`}>
+                          {entry.rank}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 font-medium text-ink">{entry.name}</td>
+                      <td className="px-4 py-2.5 text-slate-500">{entry.registerNumber || 'â€”'}</td>
+                      <td className="px-4 py-2.5 text-right font-mono text-slate-500">{entry.approvedSubmissions}</td>
+                      <td className="px-4 py-2.5 text-right font-mono font-semibold text-ink">{entry.totalPoints}</td>
+                      <td className="px-4 py-2.5 text-right">
+                        <Button size="sm" variant="outline" onClick={() => setViewingId(entry._id)}>View</Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
+      )}
+
+      <StudentOverviewModal studentId={viewingId} onClose={() => setViewingId(null)} />
+    </div>
+  )
+}
+
+function FacultyOverviewPage() {
+  const [faculty, setFaculty] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    getHodFacultyOverview()
+      .then((res) => { if (active) setFaculty(res.data?.overview || []) })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [])
+
+  async function handleExport() {
+    setExporting(true)
+    try {
+      await exportHodFacultyOverview()
+    } catch {
+      // download errors surface in the browser; nothing else to do
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  if (loading) return <LoadingState rows={5} />
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Faculty Overview"
+        subtitle="Review workload and verification performance for every faculty member in your department."
+        actions={<Button variant="outline" onClick={handleExport} loading={exporting}>⬇ Export Excel</Button>}
+      />
+
+      {faculty.length === 0 ? (
+        <Card className="p-6">
+          <EmptyState icon="â˜°" title="No faculty found" description="Add faculty members from User Management to see their overview here." />
+        </Card>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-4">
+            {faculty.slice(0, 4).map((f) => (
+              <StatCard key={f._id} label={f.name} value={f.reviewed} sub={`${f.approved} approved Â· ${f.assignedStudents} students`} accent="leaf" />
+            ))}
+          </div>
+
+          <Card className="overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm min-w-[860px]">
+                <thead className="bg-paper/60 text-slate-400 text-[11px] uppercase tracking-[0.14em]">
+                  <tr>
+                    <th className="text-left font-medium px-4 py-3">Faculty</th>
+                    <th className="text-right font-medium px-4 py-3">Students</th>
+                    <th className="text-right font-medium px-4 py-3">Reviewed</th>
+                    <th className="text-right font-medium px-4 py-3">Approved</th>
+                    <th className="text-right font-medium px-4 py-3">Rejected</th>
+                    <th className="text-right font-medium px-4 py-3">Approval rate</th>
+                    <th className="text-right font-medium px-4 py-3">SP awarded</th>
+                    <th className="text-right font-medium px-4 py-3">Avg turnaround</th>
+                    <th className="text-center font-medium px-4 py-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {faculty.map((f) => (
+                    <tr key={f._id} className="border-b border-rule transition-colors hover:bg-paper/60">
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-ink">{f.name}</p>
+                        <p className="text-xs text-slate-400">{f.email || 'No email'}</p>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-slate-600">{f.assignedStudents}</td>
+                      <td className="px-4 py-3 text-right font-mono text-slate-600">{f.reviewed}</td>
+                      <td className="px-4 py-3 text-right font-mono text-leaf-600">{f.approved}</td>
+                      <td className="px-4 py-3 text-right font-mono text-rose-500">{f.rejected}</td>
+                      <td className="px-4 py-3 text-right">
+                        <span className={`inline-flex rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                          f.approvalRate >= 70 ? 'bg-leaf-50 text-leaf-600' : f.approvalRate >= 40 ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-500'
+                        }`}>
+                          {f.approvalRate}%
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-slate-600">{f.totalPointsAwarded}</td>
+                      <td className="px-4 py-3 text-right font-mono text-slate-500">{f.avgTurnaroundDays}d</td>
+                      <td className="px-4 py-3 text-center"><StatusBadge status={f.status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </>
+      )}
+    </div>
+  )
+}
+
+function StudentOverviewModal({ studentId, onClose }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!studentId) return
+    let active = true
+    setLoading(true)
+    setData(null)
+    getHodStudentOverview(studentId)
+      .then((res) => { if (active) setData(res.data) })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [studentId])
+
+  return (
+    <Modal open={!!studentId} onClose={onClose} title={data?.student?.name || 'Student Overview'} subtitle={data ? `${data.student.registerNumber || ''} Â· ${data.student.batch || ''}` : 'Loadingâ€¦'}>
+      {loading || !data ? (
+        <LoadingState rows={3} />
+      ) : (
+        <div className="space-y-5">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-md border border-rule bg-paper p-3 text-center">
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-slate-400">Total SP</p>
+              <p className="mt-1 font-display text-xl font-semibold text-brand-500">{data.student.totalPoints}</p>
+            </div>
+            <div className="rounded-md border border-rule bg-paper p-3 text-center">
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-slate-400">Approved</p>
+              <p className="mt-1 font-display text-xl font-semibold text-ink">{data.totals.approvedCount}</p>
+            </div>
+            <div className="rounded-md border border-rule bg-paper p-3 text-center">
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-slate-400">Rejected</p>
+              <p className="mt-1 font-display text-xl font-semibold text-rose-500">{data.totals.rejectedCount}</p>
+            </div>
+          </div>
+
+          {data.verticalBreakdown.length > 0 && (
+            <div>
+              <h4 className="text-sm font-semibold text-ink mb-2">Vertical strengths</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {data.verticalBreakdown.map((v) => (
+                  <span key={v.vertical} className="inline-flex items-center gap-1.5 rounded-full border border-rule bg-paper px-2.5 py-1 text-xs">
+                    <span className="font-medium text-ink">{v.vertical}</span>
+                    <span className="font-mono text-[11px] text-brand-500">{v.points} SP</span>
+                    <span className="font-mono text-[10px] text-slate-400">({v.submissions})</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <h4 className="text-sm font-semibold text-ink mb-2">Recent submissions</h4>
+            {data.recentSubmissions.length > 0 ? (
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                {data.recentSubmissions.map((s) => (
+                  <div key={s._id} className="flex items-center justify-between gap-2 rounded-md border border-rule bg-paper px-3 py-2 text-sm">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-ink">{s.activity}</p>
+                      <p className="text-[11px] text-slate-400">{s.vertical} Â· {new Date(s.submittedAt).toLocaleDateString()}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <StatusBadge status={s.status} />
+                      <span className="font-mono text-xs text-slate-500">{s.points} SP</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState icon="â—‹" title="No submissions yet" description="This student has not submitted any activities." />
+            )}
+          </div>
+        </div>
+      )}
+    </Modal>
   )
 }
 
@@ -540,10 +892,10 @@ export default function HODDashboard() {
       <Routes>
         <Route path="" element={<HODHomeWrapper />} />
         <Route path="verify" element={<VerifyPage />} />
+        <Route path="leaderboard" element={<LeaderboardPage />} />
+        <Route path="faculty" element={<FacultyOverviewPage />} />
         <Route path="semester" element={<SemesterLockPage />} />
         <Route path="users" element={<Suspense fallback={<LoadingState rows={3} />}><PrincipalDashboard embedded /></Suspense>} />
-        <Route path="audit-logs" element={<AuditLogsPage embedded />} />
-        <Route path="academic-year" element={<AcademicYearPage embedded />} />
         <Route path="*" element={<Navigate to="/hod" replace />} />
       </Routes>
     </Shell>

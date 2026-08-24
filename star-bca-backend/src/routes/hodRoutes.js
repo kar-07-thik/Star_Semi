@@ -13,6 +13,12 @@ const {
 lockSemester,
 unlockSemester,
 getSemesterStatus,
+getDepartmentLeaderboard,
+getAtRiskStudents,
+exportLeaderboard,
+exportFacultyOverview,
+getFacultyOverview,
+getStudentOverview,
   runAiReview,
 } = require('../controllers/hodController');
 
@@ -36,5 +42,11 @@ router.post('/submission/:id/ai-review', runAiReview);
 router.put('/semester/lock', lockSemester);
 router.put('/semester/unlock', unlockSemester);
 router.get('/semester/status', getSemesterStatus);
+router.get('/leaderboard', getDepartmentLeaderboard);
+router.get('/at-risk', getAtRiskStudents);
+router.get('/leaderboard/export', exportLeaderboard);
+router.get('/faculty/export', exportFacultyOverview);
+router.get('/faculty', getFacultyOverview);
+router.get('/students/:id/overview', getStudentOverview);
 
 module.exports = router;

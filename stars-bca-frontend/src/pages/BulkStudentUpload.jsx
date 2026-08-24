@@ -3,7 +3,7 @@ import Shell from '../components/Shell.jsx'
 import { Button, PageHeader, Card, Toast, Field, Select } from '../components/UI.jsx'
 import { getLookups, bulkUploadUsers, downloadBulkTemplate, bulkAssignFaculty } from '../utils/api.js'
 
-/* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
+/* Hallmark Â· genre: editorial Â· macrostructure: Workbench Â· design-system: design.md Â· designed-as-app */
 
 export default function BulkStudentUpload() {
   const [schools, setSchools] = useState([])
@@ -30,6 +30,7 @@ export default function BulkStudentUpload() {
   }, [])
 
   const shellRole = currentUser?.accountType === 'hod' ? 'hod' : 'principal'
+  const roleLabel = currentUser?.accountType === 'hod' ? 'HOD' : currentUser?.accountType === 'dean' ? 'Dean' : 'Principal'
 
   const notify = useCallback((message, tone = 'success') => {
     setToast({ message, tone })
@@ -148,12 +149,12 @@ export default function BulkStudentUpload() {
   }
 
   return (
-    <Shell role={shellRole} userName={currentUser.name || 'Admin'} department={currentUser.department || 'Bulk Upload'}>
+    <Shell role={shellRole} roleLabel={roleLabel} userName={currentUser.name || 'Admin'} department={currentUser.department || 'Bulk Upload'}>
       <div className="max-w-5xl space-y-6">
         <PageHeader
           title="Bulk Upload"
-          subtitle="Upload an Excel sheet of students with a recommended school, department, and faculty — or reassign faculty members across departments."
-          actions={<Button variant="outline" onClick={handleDownloadTemplate} loading={downloadingTemplate}>⬇ Student Template</Button>}
+          subtitle="Upload an Excel sheet of students with a recommended school, department, and faculty â€” or reassign faculty members across departments."
+          actions={<Button variant="outline" onClick={handleDownloadTemplate} loading={downloadingTemplate}>â¬‡ Student Template</Button>}
         />
 
         {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
@@ -208,13 +209,13 @@ export default function BulkStudentUpload() {
                 <input type="file" accept=".xlsx,.xls" className="hidden" onChange={(event) => setFile(event.target.files?.[0] || null)} />
                 {file ? (
                   <>
-                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-leaf-200 bg-leaf-100/60 font-mono text-sm text-leaf-600">✓</span>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-leaf-200 bg-leaf-100/60 font-mono text-sm text-leaf-600">âœ“</span>
                     <p className="mt-2 text-sm font-semibold text-ink">{file.name}</p>
-                    <p className="mt-1 text-xs text-slate-400">{(file.size / 1024).toFixed(1)} KB — click to change</p>
+                    <p className="mt-1 text-xs text-slate-400">{(file.size / 1024).toFixed(1)} KB â€” click to change</p>
                   </>
                 ) : (
                   <>
-                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-rule bg-card font-mono text-base text-slate-400">↑</span>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-rule bg-card font-mono text-base text-slate-400">â†‘</span>
                     <p className="mt-2 text-sm font-medium text-slate-500">Click to choose your Excel file</p>
                     <p className="mt-1 text-xs text-slate-400">.xlsx or .xls</p>
                   </>
@@ -223,7 +224,7 @@ export default function BulkStudentUpload() {
             </Field>
 
             <Button type="submit" loading={uploading} disabled={!file || !selectedSchoolId || !selectedDepartmentId || !selectedFacultyId} className="w-full md:w-auto">
-              {uploading ? 'Uploading…' : 'Upload Students'}
+              {uploading ? 'Uploadingâ€¦' : 'Upload Students'}
             </Button>
           </form>
         </Card>
@@ -280,13 +281,13 @@ export default function BulkStudentUpload() {
                 <input type="file" accept=".xlsx,.xls" className="hidden" onChange={(event) => setAssignFile(event.target.files?.[0] || null)} />
                 {assignFile ? (
                   <>
-                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-leaf-200 bg-leaf-100/60 font-mono text-sm text-leaf-600">✓</span>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-leaf-200 bg-leaf-100/60 font-mono text-sm text-leaf-600">âœ“</span>
                     <p className="mt-2 text-sm font-semibold text-ink">{assignFile.name}</p>
-                    <p className="mt-1 text-xs text-slate-400">{(assignFile.size / 1024).toFixed(1)} KB — click to change</p>
+                    <p className="mt-1 text-xs text-slate-400">{(assignFile.size / 1024).toFixed(1)} KB â€” click to change</p>
                   </>
                 ) : (
                   <>
-                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-rule bg-card font-mono text-base text-slate-400">↑</span>
+                    <span className="flex h-10 w-10 items-center justify-center rounded-md border border-rule bg-card font-mono text-base text-slate-400">â†‘</span>
                     <p className="mt-2 text-sm font-medium text-slate-500">Click to choose your Excel file</p>
                     <p className="mt-1 text-xs text-slate-400">.xlsx or .xls</p>
                   </>
@@ -294,7 +295,7 @@ export default function BulkStudentUpload() {
               </label>
             </Field>
             <Button type="submit" loading={assignUploading} disabled={!assignFile} className="w-full md:w-auto">
-              {assignUploading ? 'Assigning…' : 'Assign Faculty'}
+              {assignUploading ? 'Assigningâ€¦' : 'Assign Faculty'}
             </Button>
           </form>
 

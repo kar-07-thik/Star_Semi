@@ -392,8 +392,11 @@ export async function runHodAiReview(submissionId) {
   return request(`/api/hod/submission/${submissionId}/ai-review`, { method: 'POST' })
 }
 
-export async function getHodSubmissions(limit = 50, flagged = false) {
-  return request(`/api/hod/submissions/pending?limit=${limit}${flagged ? '&flagged=true' : ''}`)
+export async function getHodSubmissions(limit = 50, flagged = false, search = '') {
+  const query = new URLSearchParams({ limit: String(limit) })
+  if (flagged) query.set('flagged', 'true')
+  if (search) query.set('search', search)
+  return request(`/api/hod/submissions/pending?${query.toString()}`)
 }
 
 export async function getHodDashboard() {
@@ -427,6 +430,30 @@ export async function unlockSemester(batch) {
 
 export async function getHodSemesterStatus() {
   return request('/api/hod/semester/status')
+}
+
+export async function getHodLeaderboard(limit = 25) {
+  return request(`/api/hod/leaderboard?limit=${limit}`)
+}
+
+export async function getHodAtRisk() {
+  return request('/api/hod/at-risk')
+}
+
+export async function getHodFacultyOverview() {
+  return request('/api/hod/faculty')
+}
+
+export async function getHodStudentOverview(studentId) {
+  return request(`/api/hod/students/${studentId}/overview`)
+}
+
+export function exportHodLeaderboard() {
+  return downloadFile('/api/hod/leaderboard/export', 'leaderboard.xlsx')
+}
+
+export function exportHodFacultyOverview() {
+  return downloadFile('/api/hod/faculty/export', 'faculty-overview.xlsx')
 }
 
 export async function getAcademicMetricsRegNos() {

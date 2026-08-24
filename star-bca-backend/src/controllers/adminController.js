@@ -1,4 +1,4 @@
-const bcrypt = require('bcryptjs');
+const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const XLSX = require('xlsx');
 const User = require('../models/User');
@@ -363,6 +363,10 @@ const updateUser = async (req, res, next) => {
     const existingUser = await User.findById(req.params.id);
     if (!existingUser) return sendError(res, 404, 'User not found');
 
+    if (req.user?.accountType === 'hod' && existingUser.role === 'admin') {
+      return sendError(res, 403, 'HOD accounts cannot modify admin accounts');
+    }
+
     if (req.user?.accountType === 'dean' && req.user.schoolId) {
       if (!existingUser.schoolId || existingUser.schoolId.toString() !== req.user.schoolId.toString()) {
         return sendError(res, 403, 'Dean accounts can only manage users in their own school');
@@ -463,6 +467,10 @@ const deleteUser = async (req, res, next) => {
     const user = await User.findById(req.params.id);
     if (!user) return sendError(res, 404, 'User not found');
 
+    if (req.user?.accountType === 'hod' && user.role === 'admin') {
+      return sendError(res, 403, 'HOD accounts cannot delete admin accounts');
+    }
+
     if (req.user?.accountType === 'dean' && req.user.schoolId) {
       if (!user.schoolId || user.schoolId.toString() !== req.user.schoolId.toString()) {
         return sendError(res, 403, 'Dean accounts can only manage users in their own school');
@@ -490,6 +498,10 @@ const resetPassword = async (req, res, next) => {
     }
     const user = await User.findById(req.params.id);
     if (!user) return sendError(res, 404, 'User not found');
+
+    if (req.user?.accountType === 'hod' && user.role === 'admin') {
+      return sendError(res, 403, 'HOD accounts cannot reset admin passwords');
+    }
 
     if (req.user?.accountType === 'dean' && req.user.schoolId) {
       if (!user.schoolId || user.schoolId.toString() !== req.user.schoolId.toString()) {
@@ -570,7 +582,24 @@ const getAnalytics = async (req, res, next) => {
       return sendSuccess(res, 200, 'Analytics fetched successfully', { view: 'hod', chartData });
     }
 
-    return sendSuccess(res, 200, 'Analytics fetched successfully', { view: 'admin', chartData: [] });
+    // Institution-wide view for principals / super admins
+    const departments = await Department.find({ status: 'Active' }).select('_id name').sort({ name: 1 });
+    const institutionChartData = await Promise.all(departments.map(async (department) => {
+      const students = await User.find({ role: 'student', departmentId: department._id }).select('_id name').lean();
+      const studentIds = students.map((student) => student._id);
+      const totalPoints = await Submission.aggregate([
+        { $match: { status: 'Approved', studentId: { $in: studentIds } } },
+        { $group: { _id: null, total: { $sum: '$pointsAwarded' } } },
+      ]);
+      return {
+        name: department.name,
+        performance: studentIds.length ? Math.round((totalPoints[0]?.total || 0) / studentIds.length) : 0,
+        students: studentIds.length,
+        departmentId: department._id,
+        metric: 'Average approved points',
+      };
+    }));
+    return sendSuccess(res, 200, 'Analytics fetched successfully', { view: 'admin', chartData: institutionChartData });
   } catch (error) {
     next(error);
   }
@@ -757,6 +786,9 @@ const listActivities = async (req, res, next) => {
 
 const createActivity = async (req, res, next) => {
   try {
+    if (req.user?.accountType === 'hod') {
+      return sendError(res, 403, 'HOD accounts cannot manage the activity catalog');
+    }
     const { activityName, vertical, maximumPoints, description, levels, deadline, important } = req.body;
     if (!activityName || !String(activityName).trim()) return sendError(res, 400, 'Activity name is required');
     if (!vertical || !String(vertical).trim()) return sendError(res, 400, 'Vertical is required');
@@ -802,6 +834,9 @@ const createActivity = async (req, res, next) => {
 
 const updateActivity = async (req, res, next) => {
   try {
+    if (req.user?.accountType === 'hod') {
+      return sendError(res, 403, 'HOD accounts cannot manage the activity catalog');
+    }
     const activity = await Activity.findById(req.params.id);
     if (!activity) return sendError(res, 404, 'Activity not found');
 
@@ -834,6 +869,9 @@ const updateActivity = async (req, res, next) => {
 
 const deleteActivity = async (req, res, next) => {
   try {
+    if (req.user?.accountType === 'hod') {
+      return sendError(res, 403, 'HOD accounts cannot manage the activity catalog');
+    }
     const activity = await Activity.findByIdAndDelete(req.params.id);
     if (!activity) return sendError(res, 404, 'Activity not found');
     await Submission.deleteMany({ activityId: activity._id });
@@ -921,6 +959,10 @@ const getAuditLogs = async (req, res, next) => {
 
     const query = {};
     if (action) query.action = { $regex: action, $options: 'i' };
+    if (req.user?.accountType === 'hod' && req.user.departmentId) {
+      const deptActors = await User.find({ departmentId: req.user.departmentId }).select('_id').lean();
+      query.actorId = { $in: deptActors.map((actor) => actor._id) };
+    }
 
     const [logs, total] = await Promise.all([
       AuditLog.find(query).populate('actorId', 'name email').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
@@ -949,6 +991,9 @@ const getAcademicSettings = async (req, res, next) => {
 
 const updateAcademicSettings = async (req, res, next) => {
   try {
+    if (req.user?.accountType === 'hod') {
+      return sendError(res, 403, 'HOD accounts cannot modify academic settings');
+    }
     const { academicYear, semesterOpen } = req.body;
     if (academicYear !== undefined) {
       await SystemSetting.findOneAndUpdate(
@@ -977,6 +1022,9 @@ const updateAcademicSettings = async (req, res, next) => {
 
 const rolloverAcademicYear = async (req, res, next) => {
   try {
+    if (req.user?.accountType === 'hod') {
+      return sendError(res, 403, 'HOD accounts cannot run the academic year rollover');
+    }
     const { newAcademicYear, targetBatch } = req.body;
     if (!newAcademicYear || !String(newAcademicYear).trim()) {
       return sendError(res, 400, 'A new academic year is required for rollover');
@@ -1009,7 +1057,7 @@ const rolloverAcademicYear = async (req, res, next) => {
       details: { newAcademicYear, targetBatch: targetBatch || 'all', studentsPromoted: promoted },
     });
 
-    return sendSuccess(res, 200, `Academic year rolled over to ${newAcademicYear} — ${promoted} student${promoted === 1 ? '' : 's'} promoted`, { promoted });
+    return sendSuccess(res, 200, `Academic year rolled over to ${newAcademicYear} ??? ${promoted} student${promoted === 1 ? '' : 's'} promoted`, { promoted });
   } catch (error) {
     next(error);
   }
@@ -1349,11 +1397,11 @@ const exportAdminReport = async (req, res, next) => {
         const metrics = await buildDepartmentMetrics(department._id);
         return { title: department.name, metrics };
       }));
-      subtitle = `${school?.name || 'Dean'} — School-wide performance report`;
+      subtitle = `${school?.name || 'Dean'} ??? School-wide performance report`;
     } else if (req.user?.accountType === 'hod' && req.user.departmentId) {
       const department = await Department.findById(req.user.departmentId).select('name').lean().catch(() => null);
       sections = [{ title: department?.name || 'Department', metrics: await buildDepartmentMetrics(req.user.departmentId) }];
-      subtitle = `${department?.name || 'HOD'} — Department performance report`;
+      subtitle = `${department?.name || 'HOD'} ??? Department performance report`;
     } else {
       const departments = await Department.find({ status: 'Active' }).select('name').sort({ name: 1 }).lean();
       sections = await Promise.all(departments.map(async (department) => {
@@ -1369,7 +1417,7 @@ const exportAdminReport = async (req, res, next) => {
     doc.pipe(res);
 
     doc.fontSize(20).fillColor('#111827').text('STARS-BCA Performance Report');
-    doc.fontSize(9).fillColor('#6b7280').text(`KPR College of Arts and Science — Generated ${new Date().toLocaleDateString('en-IN')}`);
+    doc.fontSize(9).fillColor('#6b7280').text(`KPR College of Arts and Science ??? Generated ${new Date().toLocaleDateString('en-IN')}`);
     doc.moveDown(0.2);
     doc.fontSize(10).fillColor('#374151').text(subtitle);
     doc.moveDown(0.4);
@@ -1388,7 +1436,7 @@ const exportAdminReport = async (req, res, next) => {
         doc.moveDown(0.3);
         doc.fontSize(10).fillColor('#6b7280').text('Top students');
         section.metrics.topStudents.forEach((student, index) => {
-          doc.fontSize(9).fillColor('#6b7280').text(`  ${index + 1}. `, { continued: true }).fillColor('#111827').text(`${student.name} (${student.registerNumber || '—'}) — ${student.totalPoints} pts`);
+          doc.fontSize(9).fillColor('#6b7280').text(`  ${index + 1}. `, { continued: true }).fillColor('#111827').text(`${student.name} (${student.registerNumber || '???'}) ??? ${student.totalPoints} pts`);
         });
       }
       doc.moveDown(0.7);
@@ -1631,3 +1679,4 @@ module.exports = {
   bulkAssignFaculty,
   getDepartmentAiSummary,
 };
+

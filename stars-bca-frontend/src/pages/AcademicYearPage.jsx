@@ -3,7 +3,7 @@ import Shell from '../components/Shell.jsx'
 import { Button, Card, Field, Input, Select, Toast, LoadingState, ConfirmDialog } from '../components/UI.jsx'
 import { getAcademicSettings, updateAcademicSettings, rolloverAcademicYear } from '../utils/api.js'
 
-/* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
+/* Hallmark Â· genre: editorial Â· macrostructure: Workbench Â· design-system: design.md Â· designed-as-app */
 
 export default function AcademicYearPage({ embedded = false }) {
   const currentUser = useMemo(() => {
@@ -74,53 +74,76 @@ export default function AcademicYearPage({ embedded = false }) {
     )
   }
 
+  const isHod = currentUser?.accountType === 'hod'
+
   return (
     <PageFrame embedded={embedded} currentUser={currentUser}>
       <div>
         <h1 className="font-display text-2xl font-semibold leading-tight tracking-tight text-ink md:text-3xl">Academic Year</h1>
-        <p className="mt-1.5 text-sm text-slate-500">Set the active academic year, control the submission window, and promote students at rollover.</p>
+        <p className="mt-1.5 text-sm text-slate-500">{isHod ? 'The active academic year and submission window for your department (read-only).' : 'Set the active academic year, control the submission window, and promote students at rollover.'}</p>
       </div>
 
       {toast && <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />}
 
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card className="p-6">
+      {isHod ? (
+        <Card className="mt-6 p-6 max-w-lg">
           <h2 className="font-display text-lg font-semibold text-ink">Current settings</h2>
-          <form onSubmit={saveSettings} className="mt-4 space-y-4">
-            <Field label="Academic year" hint="Format: e.g. 2025-2026">
-              <Input value={settings.academicYear} onChange={(e) => setSettings({ ...settings, academicYear: e.target.value })} placeholder="e.g. 2025-2026" />
-            </Field>
-            <Field label="Semester open" hint="Students can only submit or resubmit while the semester is open.">
-              <Select value={String(settings.semesterOpen)} onChange={(e) => setSettings({ ...settings, semesterOpen: e.target.value === 'true' })}>
-                <option value="true">Open</option>
-                <option value="false">Closed</option>
-              </Select>
-            </Field>
-            <Button type="submit" className="w-full">Save settings</Button>
-          </form>
+          <dl className="mt-4 space-y-3">
+            <div className="flex items-center justify-between rounded-md border border-rule bg-paper px-4 py-3">
+              <dt className="text-sm text-slate-500">Academic year</dt>
+              <dd className="font-mono text-sm font-semibold text-ink">{settings.academicYear || 'Not set'}</dd>
+            </div>
+            <div className="flex items-center justify-between rounded-md border border-rule bg-paper px-4 py-3">
+              <dt className="text-sm text-slate-500">Semester window</dt>
+              <dd className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold ${settings.semesterOpen ? 'bg-leaf-50 text-leaf-600' : 'bg-rose-50 text-rose-600'}`}>
+                {settings.semesterOpen ? 'OPEN' : 'CLOSED'}
+              </dd>
+            </div>
+          </dl>
+          <p className="mt-4 text-xs text-slate-400">Only the principal or dean can change these settings or run the year rollover.</p>
         </Card>
+      ) : (
+        <>
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <Card className="p-6">
+            <h2 className="font-display text-lg font-semibold text-ink">Current settings</h2>
+            <form onSubmit={saveSettings} className="mt-4 space-y-4">
+              <Field label="Academic year" hint="Format: e.g. 2025-2026">
+                <Input value={settings.academicYear} onChange={(e) => setSettings({ ...settings, academicYear: e.target.value })} placeholder="e.g. 2025-2026" />
+              </Field>
+              <Field label="Semester open" hint="Students can only submit or resubmit while the semester is open.">
+                <Select value={String(settings.semesterOpen)} onChange={(e) => setSettings({ ...settings, semesterOpen: e.target.value === 'true' })}>
+                  <option value="true">Open</option>
+                  <option value="false">Closed</option>
+                </Select>
+              </Field>
+              <Button type="submit" className="w-full">Save settings</Button>
+            </form>
+          </Card>
 
-        <Card className="p-6 self-start">
-          <h2 className="font-display text-lg font-semibold text-ink">Year rollover</h2>
-          <p className="mt-1 text-sm text-slate-500">Promote all students by one year and switch the active academic year.</p>
-          <div className="mt-4 space-y-4">
-            <Field label="New academic year">
-              <Input value={newYear} onChange={(e) => setNewYear(e.target.value)} placeholder="e.g. 2026-2027" />
-            </Field>
-            <Field label="Batch (optional)" hint="Leave empty to promote every batch.">
-              <Input value={targetBatch} onChange={(e) => setTargetBatch(e.target.value)} placeholder="e.g. 2025-2028" />
-            </Field>
-            <Button
-              variant="brand"
-              className="w-full"
-              disabled={!newYear.trim()}
-              onClick={() => setConfirmRollover({ newYear: newYear.trim(), targetBatch: targetBatch.trim() })}
-            >
-              Run rollover
-            </Button>
-          </div>
-        </Card>
-      </div>
+          <Card className="p-6 self-start">
+            <h2 className="font-display text-lg font-semibold text-ink">Year rollover</h2>
+            <p className="mt-1 text-sm text-slate-500">Promote all students by one year and switch the active academic year.</p>
+            <div className="mt-4 space-y-4">
+              <Field label="New academic year">
+                <Input value={newYear} onChange={(e) => setNewYear(e.target.value)} placeholder="e.g. 2026-2027" />
+              </Field>
+              <Field label="Batch (optional)" hint="Leave empty to promote every batch.">
+                <Input value={targetBatch} onChange={(e) => setTargetBatch(e.target.value)} placeholder="e.g. 2025-2028" />
+              </Field>
+              <Button
+                variant="brand"
+                className="w-full"
+                disabled={!newYear.trim()}
+                onClick={() => setConfirmRollover({ newYear: newYear.trim(), targetBatch: targetBatch.trim() })}
+              >
+                Run rollover
+              </Button>
+            </div>
+          </Card>
+        </div>
+        </>
+      )}
 
       <ConfirmDialog
         open={!!confirmRollover}
@@ -139,7 +162,7 @@ export default function AcademicYearPage({ embedded = false }) {
 function PageFrame({ embedded, currentUser, children }) {
   if (embedded) return <>{children}</>
   return (
-    <Shell role="principal" userName={currentUser.name || 'Admin'} department={currentUser.department || 'Academic Year'}>
+    <Shell role="principal" roleLabel={currentUser?.accountType === 'dean' ? 'Dean' : 'Principal'} userName={currentUser.name || 'Admin'} department={currentUser.department || 'Academic Year'}>
       {children}
     </Shell>
   )

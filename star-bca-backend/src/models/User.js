@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const bcrypt = require('bcryptjs');
+const bcrypt = require('bcrypt');
 
 const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
@@ -36,7 +36,7 @@ const userSchema = new mongoose.Schema({
   totalPoints: { type: Number, default: 0 },
   approvedSubmissions: { type: Number, default: 0 },
   totalSubmissions: { type: Number, default: 0 },
-  // Points ledger — individual transaction history
+  // Points ledger ??? individual transaction history
   pointsLedger: [{
     submissionId: { type: mongoose.Schema.Types.ObjectId, ref: 'Submission' },
     activityName: { type: String, default: '' },
@@ -46,13 +46,17 @@ const userSchema = new mongoose.Schema({
     note: { type: String, default: '' },
     date: { type: Date, default: Date.now },
   }],
-  // Deadline alert activity ids the student removed — keeps them deleted from the DB
+  // Deadline alert activity ids the student removed ??? keeps them deleted from the DB
   dismissedDeadlines: [{ type: String, default: '' }],
 }, { timestamps: true });
 
 userSchema.index({ role: 1, accountType: 1, schoolId: 1, departmentId: 1 });
 userSchema.index({ assignedTeacher: 1 });
 userSchema.index({ assignedFacultyId: 1 });
+userSchema.index({ email: 1 });
+userSchema.index({ registerNo: 1 });
+userSchema.index({ registerNumber: 1 });
+userSchema.index({ regNo: 1 });
 
 userSchema.pre('save', async function normalizeAndHashPassword() {
   if (this.registerNo && !this.registerNumber) this.registerNumber = this.registerNo;
@@ -71,3 +75,4 @@ userSchema.methods.comparePassword = async function comparePassword(candidatePas
 };
 
 module.exports = mongoose.model('User', userSchema);
+

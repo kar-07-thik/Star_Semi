@@ -400,6 +400,253 @@ const runAiReview = async (req, res, next) => {
   }
 };
 
+const getDepartmentLeaderboard = async (req, res, next) => {
+  try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
+    const students = await User.find({ role: 'student', departmentId: req.user.departmentId })
+      .select('name registerNo registerNumber regNo totalPoints approvedSubmissions year semesterBatch')
+      .sort({ totalPoints: -1 })
+      .limit(limit)
+      .lean();
+    const leaderboard = students.map((student, index) => ({
+      rank: index + 1,
+      _id: student._id,
+      name: student.name,
+      registerNumber: student.registerNo || student.registerNumber || student.regNo || '',
+      totalPoints: student.totalPoints || 0,
+      approvedSubmissions: student.approvedSubmissions || 0,
+    }));
+    return sendSuccess(res, 200, 'Department leaderboard fetched', { leaderboard });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const exportLeaderboard = async (req, res, next) => {
+  try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+    const students = await User.find({ role: 'student', departmentId: req.user.departmentId })
+      .select('name registerNo registerNumber regNo totalPoints approvedSubmissions year semesterBatch')
+      .sort({ totalPoints: -1 })
+      .limit(limit)
+      .lean();
+    const rows = students.map((student, index) => ({
+      Rank: index + 1,
+      Name: student.name,
+      'Register No': student.registerNo || student.registerNumber || student.regNo || '',
+      Batch: student.semesterBatch || student.year || '',
+      'Approved Submissions': student.approvedSubmissions || 0,
+      'STAR Points': student.totalPoints || 0,
+    }));
+    const { exportRowsAsXlsx } = require('../utils/exporter');
+    return exportRowsAsXlsx(res, rows, 'Leaderboard', `leaderboard-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  } catch (error) {
+    next(error);
+  }
+};
+
+const exportFacultyOverview = async (req, res, next) => {
+  try {
+    const faculty = await User.find({ role: 'faculty', departmentId: req.user.departmentId })
+      .select('name email status yearAssigned')
+      .sort({ name: 1 })
+      .lean();
+    const facultyIds = faculty.map((f) => f._id);
+    const assignedRows = await User.aggregate([
+      { $match: { role: 'student', assignedTeacher: { $in: facultyIds } } },
+      { $group: { _id: '$assignedTeacher', count: { $sum: 1 } } },
+    ]);
+    const assignedMap = new Map(assignedRows.map((row) => [String(row._id), row.count]));
+    const submissions = await Submission.find({ verifiedBy: { $in: facultyIds } })
+      .select('verifiedBy status pointsAwarded createdAt verifiedAt updatedAt')
+      .lean();
+
+    const statsMap = {};
+    submissions.forEach((s) => {
+      const key = String(s.verifiedBy || '');
+      if (!key) return;
+      const stat = statsMap[key] || (statsMap[key] = { reviewed: 0, approved: 0, rejected: 0, points: 0, tSum: 0, tCount: 0 });
+      stat.reviewed += 1;
+      if (['Approved', 'FacultyApproved'].includes(s.status)) {
+        stat.approved += 1;
+        stat.points += s.pointsAwarded || 0;
+      } else if (s.status === 'Rejected') stat.rejected += 1;
+      if (s.createdAt) {
+        const end = s.verifiedAt || s.updatedAt || Date.now();
+        const days = (new Date(end).getTime() - new Date(s.createdAt).getTime()) / (1000 * 60 * 60 * 24);
+        if (days >= 0) {
+          stat.tSum += days;
+          stat.tCount += 1;
+        }
+      }
+    });
+
+    const rows = faculty.map((f) => {
+      const stat = statsMap[String(f._id)] || { reviewed: 0, approved: 0, rejected: 0, points: 0, tSum: 0, tCount: 0 };
+      return {
+        Name: f.name,
+        Email: f.email || '',
+        Status: f.status || 'Active',
+        'Assigned Students': assignedMap.get(String(f._id)) || 0,
+        Reviewed: stat.reviewed,
+        Approved: stat.approved,
+        Rejected: stat.rejected,
+        'Approval Rate %': stat.reviewed ? Math.round((stat.approved / stat.reviewed) * 100) : 0,
+        'SP Awarded': stat.points,
+        'Avg Turnaround Days': stat.tCount ? Math.round((stat.tSum / stat.tCount) * 10) / 10 : 0,
+      };
+    });
+    const { exportRowsAsXlsx } = require('../utils/exporter');
+    return exportRowsAsXlsx(res, rows, 'Faculty Overview', `faculty-overview-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getAtRiskStudents = async (req, res, next) => {
+  try {
+    const students = await User.find({ role: 'student', departmentId: req.user.departmentId, status: 'Active' })
+      .select('name registerNo registerNumber regNo totalPoints approvedSubmissions semesterBatch year')
+      .lean();
+    const atRisk = students
+      .filter((s) => !s.approvedSubmissions || (s.totalPoints || 0) === 0)
+      .map((s) => ({
+        _id: s._id,
+        name: s.name,
+        registerNumber: s.registerNo || s.registerNumber || s.regNo || '',
+        totalPoints: s.totalPoints || 0,
+        approvedSubmissions: s.approvedSubmissions || 0,
+        batch: s.semesterBatch || s.year || '',
+      }));
+    return sendSuccess(res, 200, 'At-risk students fetched', { atRisk, totalStudents: students.length });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getFacultyOverview = async (req, res, next) => {
+  try {
+    const faculty = await User.find({ role: 'faculty', departmentId: req.user.departmentId })
+      .select('name email status yearAssigned')
+      .sort({ name: 1 })
+      .lean();
+    const facultyIds = faculty.map((f) => f._id);
+
+    const assignedRows = await User.aggregate([
+      { $match: { role: 'student', assignedTeacher: { $in: facultyIds } } },
+      { $group: { _id: '$assignedTeacher', count: { $sum: 1 } } },
+    ]);
+    const assignedMap = new Map(assignedRows.map((row) => [String(row._id), row.count]));
+
+    const submissions = await Submission.find({ verifiedBy: { $in: facultyIds } })
+      .select('verifiedBy status pointsAwarded createdAt verifiedAt')
+      .lean();
+
+    const statsMap = {};
+    submissions.forEach((s) => {
+      const key = String(s.verifiedBy || '');
+      if (!key) return;
+      const stat = statsMap[key] || (statsMap[key] = { reviewed: 0, approved: 0, rejected: 0, totalPointsAwarded: 0, turnaroundSum: 0, turnaroundCount: 0 });
+      stat.reviewed += 1;
+      if (['Approved', 'FacultyApproved'].includes(s.status)) {
+        stat.approved += 1;
+        stat.totalPointsAwarded += s.pointsAwarded || 0;
+      } else if (s.status === 'Rejected') {
+        stat.rejected += 1;
+      }
+      if (s.createdAt) {
+        const end = s.verifiedAt || s.updatedAt || Date.now();
+        const days = (new Date(end).getTime() - new Date(s.createdAt).getTime()) / (1000 * 60 * 60 * 24);
+        if (days >= 0) {
+          stat.turnaroundSum += days;
+          stat.turnaroundCount += 1;
+        }
+      }
+    });
+
+    const overview = faculty.map((f) => {
+      const stat = statsMap[String(f._id)] || { reviewed: 0, approved: 0, rejected: 0, totalPointsAwarded: 0, turnaroundSum: 0, turnaroundCount: 0 };
+      return {
+        _id: f._id,
+        name: f.name,
+        email: f.email || '',
+        status: f.status || 'Active',
+        yearAssigned: f.yearAssigned || '',
+        assignedStudents: assignedMap.get(String(f._id)) || 0,
+        reviewed: stat.reviewed,
+        approved: stat.approved,
+        rejected: stat.rejected,
+        approvalRate: stat.reviewed ? Math.round((stat.approved / stat.reviewed) * 100) : 0,
+        totalPointsAwarded: stat.totalPointsAwarded,
+        avgTurnaroundDays: stat.turnaroundCount ? Math.round((stat.turnaroundSum / stat.turnaroundCount) * 10) / 10 : 0,
+      };
+    });
+
+    return sendSuccess(res, 200, 'Faculty overview fetched', { overview });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getStudentOverview = async (req, res, next) => {
+  try {
+    const student = await User.findOne({ _id: req.params.id, role: 'student', departmentId: req.user.departmentId })
+      .select('-password')
+      .lean();
+    if (!student) return sendError(res, 404, 'Student not found in your department');
+
+    const submissions = await Submission.find({ studentId: student._id })
+      .populate('activityId', 'activityName vertical')
+      .sort({ createdAt: -1 })
+      .limit(25)
+      .lean();
+
+    const earnedStatuses = ['Approved', 'FacultyApproved'];
+    const verticalMap = {};
+    let approvedCount = 0;
+    let pendingCount = 0;
+    let rejectedCount = 0;
+    submissions.forEach((s) => {
+      const vertical = s.activityId?.vertical || s.vertical || 'General';
+      const entry = verticalMap[vertical] || (verticalMap[vertical] = { vertical, points: 0, submissions: 0 });
+      entry.submissions += 1;
+      if (earnedStatuses.includes(s.status)) {
+        approvedCount += 1;
+        entry.points += s.pointsAwarded || 0;
+      } else if (s.status === 'Rejected') rejectedCount += 1;
+      else if (s.status === 'Pending' || s.status === 'FacultyApproved') pendingCount += 1;
+    });
+
+    return sendSuccess(res, 200, 'Student overview fetched', {
+      student: {
+        _id: student._id,
+        name: student.name,
+        registerNumber: student.registerNo || student.registerNumber || student.regNo || '',
+        email: student.email || '',
+        year: student.year || '',
+        batch: student.semesterBatch || student.batch || '',
+        section: student.section || '',
+        status: student.status || 'Active',
+        assignedFaculty: student.assignedTeacher || null,
+        totalPoints: student.totalPoints || 0,
+        approvedSubmissions: student.approvedSubmissions || 0,
+      },
+      totals: { approvedCount, pendingCount, rejectedCount, trackedSubmissions: submissions.length },
+      verticalBreakdown: Object.values(verticalMap).sort((a, b) => b.points - a.points),
+      recentSubmissions: submissions.slice(0, 10).map((s) => ({
+        _id: s._id,
+        activity: s.activityId?.activityName || 'Activity',
+        vertical: s.activityId?.vertical || s.vertical || 'General',
+        status: s.status,
+        points: s.pointsAwarded || s.suggestedPoints || 0,
+        submittedAt: s.createdAt,
+      })),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getFacultyApprovedSubmissions,
   getSubmissionDetails,
@@ -412,5 +659,11 @@ module.exports = {
   lockSemester,
   unlockSemester,
   getSemesterStatus,
+  getDepartmentLeaderboard,
+  getAtRiskStudents,
+  exportLeaderboard,
+  exportFacultyOverview,
+  getFacultyOverview,
+  getStudentOverview,
   runAiReview,
 };

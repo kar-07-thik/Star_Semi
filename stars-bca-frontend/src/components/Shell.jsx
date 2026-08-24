@@ -1,14 +1,14 @@
 import React, { useState, useEffect } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
-import kprcasLogo from '../assets/kprcas.jpg'
+import faviconLogo from '../assets/favicon.svg'
 
-/* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
+/* Hallmark Â· genre: editorial Â· macrostructure: Workbench Â· design-system: design.md Â· designed-as-app */
 
 export function Logo({ size = 40, className = '' }) {
   return (
     <img
-      src={kprcasLogo}
-      alt="KPR CAS logo"
+      src={faviconLogo}
+      alt="STARS-BCA logo"
       width={size}
       height={size}
       className={`object-contain ${className}`}
@@ -41,20 +41,21 @@ const NAV = {
   hod: [
     { to: '/hod', label: 'Performance Dashboard', icon: '\u25C8' },
     { to: '/hod/verify', label: 'Verify Submissions', icon: '\u2713' },
-    { to: '/hod/users', label: 'User Management', icon: '\u2699' },
+    { to: '/hod/faculty', label: 'Faculty Overview', icon: '\u2699' },
+    { to: '/hod/leaderboard', label: 'Leaderboard', icon: '\u2605' },
+    { to: '/hod/users', label: 'User Management', icon: '\u2191' },
     { to: '/hod/bulk-upload', label: 'Bulk Upload', icon: '\u2191' },
     { to: '/hod/semester', label: 'Semester Lock', icon: '\u26BF' },
-    { to: '/hod/audit-logs', label: 'Audit Logs', icon: '\u2691' },
-    { to: '/hod/academic-year', label: 'Academic Year', icon: '\u26BF' },
   ],
 }
 
 const ROLE_LABEL = { student: 'Student', faculty: 'Faculty', principal: 'Principal', hod: 'HOD' }
 
-export default function Shell({ role, userName, _department, children, profileTrigger = null, badges = {} }) {
+export default function Shell({ role, userName, _department, children, profileTrigger = null, badges = {}, roleLabel = null }) {
   const navigate = useNavigate()
   const location = useLocation()
   const links = NAV[role] || []
+  const portalLabel = roleLabel || ROLE_LABEL[role] || ''
   const [menuOpen, setMenuOpen] = useState(false)
 
   useEffect(() => {
@@ -114,10 +115,10 @@ export default function Shell({ role, userName, _department, children, profileTr
   return (
     <div className="min-h-screen flex flex-col bg-paper">
       <header className="sticky top-0 z-40 border-b border-rule bg-paper/90 backdrop-blur">
-        {/* Issue row — serif small caps */}
+        {/* Issue row â€” serif small caps */}
         <div className="hidden border-b border-rule px-6 py-1.5 lg:flex lg:items-center lg:justify-between lg:px-10">
           <p className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-400">
-            KPR College of Arts and Science · STAR Framework
+            KPR College of Arts and Science Â· STAR Framework
           </p>
           <p className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-400">
             Academic Year {new Date().getFullYear()}
@@ -133,7 +134,7 @@ export default function Shell({ role, userName, _department, children, profileTr
             <div className="min-w-0">
               <p className="font-display text-lg font-semibold leading-none tracking-tight">STARS-BCA</p>
               <p className="mt-1 font-display text-[10px] uppercase tracking-[0.22em] text-slate-400">
-                {ROLE_LABEL[role]} Portal
+                {portalLabel} Portal
               </p>
             </div>
           </div>
@@ -171,7 +172,7 @@ export default function Shell({ role, userName, _department, children, profileTr
           </button>
         </div>
 
-        {/* Nav row — desktop */}
+        {/* Nav row â€” desktop */}
         <nav className="hidden border-t border-rule md:block">
           <div className="flex items-center px-4 sm:px-6 lg:px-10">{links.map((link) => navLink(link))}</div>
         </nav>
@@ -182,7 +183,7 @@ export default function Shell({ role, userName, _department, children, profileTr
       {/* Colophon */}
       <footer className="border-t border-rule px-4 py-5 sm:px-6 lg:px-10">
         <div className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between">
-          <p className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-400">STARS-BCA · STAR Framework Management System</p>
+          <p className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-400">STARS-BCA Â· STAR Framework Management System</p>
           <p className="font-display text-[11px] uppercase tracking-[0.18em] text-slate-400">KPR College of Arts and Science, Coimbatore</p>
         </div>
       </footer>
@@ -210,7 +211,7 @@ export default function Shell({ role, userName, _department, children, profileTr
             </div>
             <div className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
               <p className="px-3 pb-2 font-display text-[10px] uppercase tracking-[0.22em] text-slate-400">
-                {ROLE_LABEL[role]} Portal · {userName || ''}
+                {portalLabel} Portal Â· {userName || ''}
               </p>
               {links.map((link) => navLink(link, true))}
             </div>

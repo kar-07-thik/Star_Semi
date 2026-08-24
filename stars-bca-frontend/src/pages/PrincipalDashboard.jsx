@@ -1079,8 +1079,9 @@ export default function PrincipalDashboard({ embedded = false }) {
 
 function PageFrame({ embedded, currentUser, children }) {
   if (embedded) return <>{children}</>
+  const roleLabel = currentUser?.accountType === 'dean' ? 'Dean' : 'Principal'
   return (
-    <Shell role="principal" userName={currentUser.name || 'Admin'} department={currentUser.department || 'User Management'}>
+    <Shell role="principal" roleLabel={roleLabel} userName={currentUser.name || 'Admin'} department={currentUser.department || 'User Management'}>
       {children}
     </Shell>
   )

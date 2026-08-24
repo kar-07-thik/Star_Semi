@@ -3,7 +3,7 @@ import Shell from '../components/Shell.jsx'
 import { Card, Input, EmptyState, LoadingState, Toast, Button, ConfirmDialog } from '../components/UI.jsx'
 import { getAuditLogs, deleteAuditLog, clearAuditLogs } from '../utils/api.js'
 
-/* Hallmark · genre: editorial · macrostructure: Workbench · design-system: design.md · designed-as-app */
+/* Hallmark Â· genre: editorial Â· macrostructure: Workbench Â· design-system: design.md Â· designed-as-app */
 
 export default function AuditLogsPage({ embedded = false }) {
   const currentUser = useMemo(() => {
@@ -82,10 +82,10 @@ export default function AuditLogsPage({ embedded = false }) {
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
           <h1 className="font-display text-2xl font-semibold leading-tight tracking-tight text-ink md:text-3xl">Audit Logs</h1>
-          <p className="mt-1.5 text-sm text-slate-500">A record of user, department, activity, and review actions across the system.</p>
+          <p className="mt-1.5 text-sm text-slate-500">{currentUser?.accountType === 'hod' ? 'Actions taken within your department.' : 'A record of user, department, activity, and review actions across the system.'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter by action…" className="!w-full md:!w-64 !bg-card !border-rule" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter by actionâ€¦" className="!w-full md:!w-64 !bg-card !border-rule" />
           <Button
             variant="danger"
             disabled={total === 0 || deleting}
@@ -133,9 +133,9 @@ export default function AuditLogsPage({ embedded = false }) {
                         <p className="font-medium text-ink">{log.actorId?.name || 'System'}</p>
                         <p className="text-xs text-slate-400">{log.actorId?.email || ''}</p>
                       </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-500">{log.entityType || '—'}</td>
+                      <td className="px-5 py-3.5 font-mono text-xs text-slate-500">{log.entityType || 'â€”'}</td>
                       <td className="px-5 py-3.5 text-slate-500 max-w-[280px]">
-                        {log.details ? <span className="block truncate font-mono text-xs">{JSON.stringify(log.details)}</span> : '—'}
+                        {log.details ? <span className="block truncate font-mono text-xs">{JSON.stringify(log.details)}</span> : 'â€”'}
                       </td>
                       <td className="px-5 py-3.5 text-right font-mono text-xs text-slate-400">{new Date(log.createdAt).toLocaleString()}</td>
                       <td className="px-5 py-3.5 text-right">
@@ -172,7 +172,7 @@ export default function AuditLogsPage({ embedded = false }) {
           </>
         ) : (
           <div className="p-6">
-            <EmptyState icon="≡" title="No audit logs" description={query ? 'No logs match that action filter.' : 'Actions will be recorded here as they happen.'} />
+            <EmptyState icon="â‰¡" title="No audit logs" description={query ? 'No logs match that action filter.' : 'Actions will be recorded here as they happen.'} />
           </div>
         )}
       </Card>
@@ -193,7 +193,7 @@ export default function AuditLogsPage({ embedded = false }) {
 function PageFrame({ embedded, currentUser, children }) {
   if (embedded) return <>{children}</>
   return (
-    <Shell role="principal" userName={currentUser.name || 'Admin'} department={currentUser.department || 'Audit Logs'}>
+    <Shell role="principal" roleLabel={currentUser?.accountType === 'dean' ? 'Dean' : 'Principal'} userName={currentUser.name || 'Admin'} department={currentUser.department || 'Audit Logs'}>
       {children}
     </Shell>
   )
